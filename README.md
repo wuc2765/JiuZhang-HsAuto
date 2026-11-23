@@ -1,5 +1,10 @@
 # JiuZhang-HsAuto
 
+> **私有仓库。** 完整应用源码派生自官方 HsAuto 0.9.75，不对外授予分发许可。
+> 根目录 MIT 只覆盖 [ORIGINAL-WORK.md](ORIGINAL-WORK.md) 列出的原创工具、文档和
+> 品牌资源；其余源码与第三方组件不在 MIT 范围内。公开的原创材料仓库为
+> `wuc2765/JiuZhang-HsAuto-Open`。
+
 炉石传说自动化客户端源码（Windows / .NET 8 / WinForms + WebView2 + BepInEx）。
 本仓库是 HsAuto 0.9.75 的清理与修改版本，保留多账号、定时、酒馆战棋、传统、
 竞技场、双人、网易盒子与 AI2/AI3 策略，以及 GoldStudio 同步等能力。

@@ -590,8 +590,6 @@ public class Form1 : Form
 
 	private const string LegacyUnityBridgePluginFileStem = "HsAuto.UnityBridge";
 
-	private const string DevelopmentHearthstoneRoot = "D:\\GameData\\Hearthstone";
-
 	private const int ClientBridgeWaitSeconds = 150;
 
 	private static readonly TimeSpan RuntimePolicyRefreshInterval = TimeSpan.FromMinutes(2.0);
@@ -14269,7 +14267,6 @@ public class Form1 : Form
 			configuredRoot,
 			TryGetRunningHearthstoneRoot(),
 			TryGetRegisteredHearthstoneRoot(),
-			"D:\\GameData\\Hearthstone",
 			Path.Combine(AppContext.BaseDirectory, "Hearthstone")
 		};
 		foreach (DriveInfo item in from drive in DriveInfo.GetDrives()

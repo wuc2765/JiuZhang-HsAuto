@@ -69,7 +69,7 @@ internal static class Program
 				}
 				RetiredPackageCleanup.TryRemoveLegacyProxyRuntime(AppContext.BaseDirectory);
 				LogCleanupResult startupLogCleanup = StartupLogMaintenance.CleanupApplicationLogs(DateTime.UtcNow);
-				LocalRuntimeSession localSession = new LocalRuntimeSession();
+				LocalRuntimeSession localSession = LocalRuntimeSession.Create();
 				Application.Run(new Form1(text, updatePluginOnStartup: true, startRuntimeServices: true, localSession, startupLogCleanup));
 			}
 		}

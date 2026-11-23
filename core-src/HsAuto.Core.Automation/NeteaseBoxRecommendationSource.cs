@@ -1492,11 +1492,10 @@ public sealed class NeteaseBoxRecommendationSource : INeteaseBoxRecommendationSo
 
 	private static IEnumerable<string> KnownInstallCandidates()
 	{
-		string[] source = new string[3]
+		string[] source = new string[2]
 		{
 			Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-			Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-			"D:\\GameData\\炉石传说盒子"
+			Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
 		};
 		foreach (string root in source.Where((string value) => !string.IsNullOrWhiteSpace(value)))
 		{
