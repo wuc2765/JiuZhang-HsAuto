@@ -1,0 +1,6 @@
+using System;
+using System.Collections.Generic;
+
+namespace HsAuto.Core.Automation;
+
+internal sealed record NeteaseBattlegroundsPowerSnapshot(IReadOnlyList<Dictionary<string, object>> Entities, int LocalController, int LocalPlayerId, string BattleTag, int ChoiceId, int ChoiceSourceEntityId, string ChoiceType, IReadOnlyList<int> ChoiceEntityIds, long StateRevision, DateTimeOffset LastMutationAt, IReadOnlyList<Dictionary<string, object>>? InitialCombatOpponentLineup = null, long CombatSequence = 0L, IReadOnlyList<Dictionary<string, object>>? InitialCombatOpponentEntities = null, IReadOnlyList<int>? EntityCreationOrder = null, int InitialRecruitTurn = 0, IReadOnlyList<Dictionary<string, object>>? InitialRecruitEntities = null, int OptionsPacketId = 0, IReadOnlyList<Dictionary<string, object>>? OptionsPlayers = null, bool CombatSnapshotReady = false, int CombatOpponentPlayerId = 0, int CombatRound = 0, IReadOnlyDictionary<int, string>? OptionEntityNames = null, int PresentedRecruitTurn = 0, IReadOnlyDictionary<int, int>? InitialPresentedTriples = null, IReadOnlyDictionary<int, string>? OptionCardIds = null, IReadOnlyDictionary<int, int>? OptionControlCosts = null, IReadOnlyDictionary<int, BattlegroundsHeroTagUpdates>? HeroTagUpdates = null, IReadOnlySet<int>? TransformedEntityIds = null);

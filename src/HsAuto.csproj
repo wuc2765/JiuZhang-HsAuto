@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <AssemblyName>HsAuto</AssemblyName>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>True</UseWindowsForms>
+    <TargetFramework>net8.0-windows7.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <PropertyGroup>
+    <LangVersion>14.0</LangVersion>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+    <CheckForOverflowUnderflow>False</CheckForOverflowUnderflow>
+  </PropertyGroup>
+  <PropertyGroup>
+    <ApplicationIcon>..\assets\branding\app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <RootNamespace />
+  </PropertyGroup>
+  <ItemGroup>
+    <None Remove="..\assets\branding\HsAuto.App.Assets.hsauto.ico" />
+    <None Remove="..\assets\branding\HsAuto.App.Assets.bai-premium.ico" />
+    <None Remove="..\assets\branding\HsAuto.App.Assets.hearthstone-hero-portraits.json" />
+    <EmbeddedResource Include="..\assets\branding\HsAuto.App.Assets.hsauto.ico" LogicalName="HsAuto.App.Assets.hsauto.ico" />
+    <EmbeddedResource Include="..\assets\branding\HsAuto.App.Assets.bai-premium.ico" LogicalName="HsAuto.App.Assets.bai-premium.ico" />
+    <EmbeddedResource Include="..\assets\branding\HsAuto.App.Assets.hearthstone-hero-portraits.json" LogicalName="HsAuto.App.Assets.hearthstone-hero-portraits.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\core-src\HsAuto.Core.csproj" />
+    <Reference Include="Microsoft.Web.WebView2.WinForms">
+      <HintPath>..\refs\bundle975\Microsoft.Web.WebView2.WinForms.dll</HintPath>
+    </Reference>
+    <Reference Include="Microsoft.Web.WebView2.Core">
+      <HintPath>..\refs\bundle975\Microsoft.Web.WebView2.Core.dll</HintPath>
+    </Reference>
+    <Reference Include="Microsoft.AspNetCore.SignalR.Client.Core">
+      <HintPath>..\refs\bundle975\Microsoft.AspNetCore.SignalR.Client.Core.dll</HintPath>
+    </Reference>
+    <Reference Include="Microsoft.AspNetCore.Http.Connections.Client">
+      <HintPath>..\refs\bundle975\Microsoft.AspNetCore.Http.Connections.Client.dll</HintPath>
+    </Reference>
+    <Reference Include="Microsoft.AspNetCore.SignalR.Client">
+      <HintPath>..\refs\bundle975\Microsoft.AspNetCore.SignalR.Client.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

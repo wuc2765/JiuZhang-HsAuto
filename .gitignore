@@ -1,0 +1,23 @@
+# Build outputs
+bin/
+obj/
+out/
+build-inputs/
+*.user
+
+# Local reference binaries (provenance in refs/README.md and refs/SHA256SUMS.txt)
+refs/**/*.dll
+refs/**/*.so
+refs/**/*.dylib
+refs/Hearthstone/
+refs/bundle975/
+
+# Local/private audit inputs
+tools/banned-private.txt
+tools/branding/
+
+# Runtime, credentials and temporary data
+*.log
+*.dpapi
+__pycache__/
+_verify_bundle/

@@ -1,0 +1,862 @@
+{
+  "schema": 1,
+  "generated_at_utc": "2026-11-23T12:40:18Z",
+  "release_dir": "<RELEASE_DIR>",
+  "official_dir": "<OFFICIAL_PACKAGE>",
+  "expected_count": 62,
+  "counts": {
+    "keep": 52,
+    "replace": 10,
+    "remove": 44
+  },
+  "files": [
+    {
+      "path": "Bai/Web/app.js",
+      "action": "replace",
+      "origin": "own",
+      "current_sha256": "bf1bcc113f8c49ff32d3bf12dcc1d035ff579f6529ab33bcb4bcbc8de52455bc",
+      "official_sha256": "bf1bcc113f8c49ff32d3bf12dcc1d035ff579f6529ab33bcb4bcbc8de52455bc",
+      "reason": "content must be cleaned in Phase 2"
+    },
+    {
+      "path": "Bai/Web/assets/heisha-wordmark.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "d3f2bad02f06538c7aaba641a89fec3c168787a2a307cdcbccb943cd45760c5a",
+      "official_sha256": "d3f2bad02f06538c7aaba641a89fec3c168787a2a307cdcbccb943cd45760c5a",
+      "reason": "official wordmark"
+    },
+    {
+      "path": "Bai/Web/assets/icon-standard.ico",
+      "action": "replace",
+      "origin": "own",
+      "current_sha256": "638d919eb60a35e6b5242e768998f671baba1999de5a391a763fd7944d52d462",
+      "official_sha256": "638d919eb60a35e6b5242e768998f671baba1999de5a391a763fd7944d52d462",
+      "reason": "content must be cleaned in Phase 2"
+    },
+    {
+      "path": "Bai/Web/assets/icon-standard.png",
+      "action": "replace",
+      "origin": "own",
+      "current_sha256": "40faf54c78afb37732415aa51e236f7714d615da4c694bd2fc9beecac113a61a",
+      "official_sha256": "40faf54c78afb37732415aa51e236f7714d615da4c694bd2fc9beecac113a61a",
+      "reason": "content must be cleaned in Phase 2"
+    },
+    {
+      "path": "Bai/Web/assets/icon.ico",
+      "action": "replace",
+      "origin": "own",
+      "current_sha256": "8d8134e7305c54484423724e7eb52995065b6321b3a5f453c66152bea32df3d8",
+      "official_sha256": "8d8134e7305c54484423724e7eb52995065b6321b3a5f453c66152bea32df3d8",
+      "reason": "content must be cleaned in Phase 2"
+    },
+    {
+      "path": "Bai/Web/assets/icon.png",
+      "action": "replace",
+      "origin": "own",
+      "current_sha256": "d2c80661d1cbcdecac11d28927aa67d2becca3f9ef2e54b24160ce31a8a88655",
+      "official_sha256": "d2c80661d1cbcdecac11d28927aa67d2becca3f9ef2e54b24160ce31a8a88655",
+      "reason": "content must be cleaned in Phase 2"
+    },
+    {
+      "path": "Bai/Web/assets/jiuzhang-wordmark.png",
+      "action": "replace",
+      "origin": "own",
+      "current_sha256": "0de1c12bf1f34871a734c0e1a0365b8eff995f3a890c9e981a8cfb91f22d286e",
+      "official_sha256": null,
+      "reason": "content must be cleaned in Phase 2"
+    },
+    {
+      "path": "Bai/Web/bai.css",
+      "action": "replace",
+      "origin": "own",
+      "current_sha256": "675e2d049f760a2cee90c9b421f905acef1764b8c3f35a78e962c33342744137",
+      "official_sha256": "675e2d049f760a2cee90c9b421f905acef1764b8c3f35a78e962c33342744137",
+      "reason": "content must be cleaned in Phase 2"
+    },
+    {
+      "path": "Bai/Web/bridge.js",
+      "action": "replace",
+      "origin": "own",
+      "current_sha256": "741653de5ca21c19e9e01be4e5b9b3ce59d6ea86351cd12245b222f614dbbfec",
+      "official_sha256": "741653de5ca21c19e9e01be4e5b9b3ce59d6ea86351cd12245b222f614dbbfec",
+      "reason": "content must be cleaned in Phase 2"
+    },
+    {
+      "path": "Bai/Web/design.css",
+      "action": "replace",
+      "origin": "own",
+      "current_sha256": "9354b76b4b317380bedad47536235a5ef5871f4555db9e463674c9649a881a3e",
+      "official_sha256": "9354b76b4b317380bedad47536235a5ef5871f4555db9e463674c9649a881a3e",
+      "reason": "content must be cleaned in Phase 2"
+    },
+    {
+      "path": "Bai/Web/index.html",
+      "action": "replace",
+      "origin": "own",
+      "current_sha256": "3a6163c57138256642bf4486d29a70c7571da324e648abe10a05d5fdb1745e40",
+      "official_sha256": "7f668304697376a0f44dad1f38c4ab2f3893725ba044f86da112aae327e08e17",
+      "reason": "content must be cleaned in Phase 2"
+    },
+    {
+      "path": "Bai/Web/login.html",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "900514f9c3f697076f2393f5d8129669f68c9a8939213295ac018800352ea695",
+      "official_sha256": "900514f9c3f697076f2393f5d8129669f68c9a8939213295ac018800352ea695",
+      "reason": "official card-key login page"
+    },
+    {
+      "path": "Bai/Web/login.js",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "2990d92a538e2f159b7c34b8e9a6b5e6a2c22be53d385ff1e3609c6a1295e8ed",
+      "official_sha256": "2990d92a538e2f159b7c34b8e9a6b5e6a2c22be53d385ff1e3609c6a1295e8ed",
+      "reason": "official card-key login logic"
+    },
+    {
+      "path": "BepInEx.Runtime/.doorstop_version",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "75a2f501000d4fe28f74bc7ee66dae5581959d28b6c44f0c1b0c05cd5ba261e6",
+      "official_sha256": "75a2f501000d4fe28f74bc7ee66dae5581959d28b6c44f0c1b0c05cd5ba261e6",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/core/0Harmony.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "1a21cc03424fc82c3dd1346905d16494536b9595ae4162228d99fb7c285c1031",
+      "official_sha256": "1a21cc03424fc82c3dd1346905d16494536b9595ae4162228d99fb7c285c1031",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/core/0Harmony20.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "c755a5ab2712915a32f9a850d580a8c1b70ff1653bc76600f2767aa8ffccc663",
+      "official_sha256": "c755a5ab2712915a32f9a850d580a8c1b70ff1653bc76600f2767aa8ffccc663",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/core/BepInEx.Harmony.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "00c8f2ac48593e4d45ce4eb26ce4e68b18113c5c489b38b8bf0850f65830d601",
+      "official_sha256": "00c8f2ac48593e4d45ce4eb26ce4e68b18113c5c489b38b8bf0850f65830d601",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/core/BepInEx.Preloader.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "55d3895351a9d16b63b6f35f1c01b44ac650979e853d0bd3a442b92a082af64f",
+      "official_sha256": "55d3895351a9d16b63b6f35f1c01b44ac650979e853d0bd3a442b92a082af64f",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/core/BepInEx.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "8255b28902886085c578b9e427d3073c97002db85176d2090cdeda90ef14ce70",
+      "official_sha256": "8255b28902886085c578b9e427d3073c97002db85176d2090cdeda90ef14ce70",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/core/HarmonyXInterop.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "7ce1342d3afa0334b59a3e38c0aed15e162b9abe9d46f95f34be44af47f3b493",
+      "official_sha256": "7ce1342d3afa0334b59a3e38c0aed15e162b9abe9d46f95f34be44af47f3b493",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/core/Mono.Cecil.Mdb.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "5896d1898f616701fff18f3b2c71e6b844d2390ef9f41e1c5fccce8cb27c698e",
+      "official_sha256": "5896d1898f616701fff18f3b2c71e6b844d2390ef9f41e1c5fccce8cb27c698e",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/core/Mono.Cecil.Pdb.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "174db44a067f58561510af746f3caeb032037762c57a31c8d9ee32db25174984",
+      "official_sha256": "174db44a067f58561510af746f3caeb032037762c57a31c8d9ee32db25174984",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/core/Mono.Cecil.Rocks.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "54ac539fb5ddc8b44c0e9acd0fcb7324f89d1a072edf8ebc1b06dd691e3d3927",
+      "official_sha256": "54ac539fb5ddc8b44c0e9acd0fcb7324f89d1a072edf8ebc1b06dd691e3d3927",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/core/Mono.Cecil.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "7ae470288fff4a402899c254d0a76cefef55877f5c54f96e83c797cc5bb6e2f6",
+      "official_sha256": "7ae470288fff4a402899c254d0a76cefef55877f5c54f96e83c797cc5bb6e2f6",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/core/MonoMod.RuntimeDetour.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "40e49bb314391cd7bddc2644f8553eeba92c194b940836b103df16955c464e0c",
+      "official_sha256": "40e49bb314391cd7bddc2644f8553eeba92c194b940836b103df16955c464e0c",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/core/MonoMod.Utils.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "9d1495f147ac93c4f81f84538c1a326e8f8a6aefc78d6289d798f3ce1162c5e9",
+      "official_sha256": "9d1495f147ac93c4f81f84538c1a326e8f8a6aefc78d6289d798f3ce1162c5e9",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/Microsoft.CSharp.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "5bc0ca58bd36da55fbdc23dee4322bb64fccb8a1a05542c58943e17719f29b89",
+      "official_sha256": "5bc0ca58bd36da55fbdc23dee4322bb64fccb8a1a05542c58943e17719f29b89",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/Mono.Posix.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "ba79a457eef12bfae70e170f4fddbed3182b56f98845d160f0a9eb1d16f4542d",
+      "official_sha256": "ba79a457eef12bfae70e170f4fddbed3182b56f98845d160f0a9eb1d16f4542d",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/Mono.Security.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "10c15aec059287efaf001577afbd93a16d72e11ee469940dee4bd0058edbc84a",
+      "official_sha256": "10c15aec059287efaf001577afbd93a16d72e11ee469940dee4bd0058edbc84a",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.ComponentModel.Composition.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "2535fd6fac676852936cb435d917b2d69cc6fcdd391f7b3009898153ba04919f",
+      "official_sha256": "2535fd6fac676852936cb435d917b2d69cc6fcdd391f7b3009898153ba04919f",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.Configuration.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "dacee8200d08e3839cbec868db2f339165bfc134251cc2c5d54e0b9862d072da",
+      "official_sha256": "dacee8200d08e3839cbec868db2f339165bfc134251cc2c5d54e0b9862d072da",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.Core.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "f1f02497739f187351f8581b8d7487bef00225532d664a9364162bd28833fc0e",
+      "official_sha256": "f1f02497739f187351f8581b8d7487bef00225532d664a9364162bd28833fc0e",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.Data.DataSetExtensions.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "1c88d17e686caf77551a18d3672a1589143e6b8ae83bfcf7c306478cdb64ab90",
+      "official_sha256": "1c88d17e686caf77551a18d3672a1589143e6b8ae83bfcf7c306478cdb64ab90",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.Data.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "c2d0e7e37d38277a54a1aec324340e079fb801f3e78d9f917aa73907335aa9fe",
+      "official_sha256": "c2d0e7e37d38277a54a1aec324340e079fb801f3e78d9f917aa73907335aa9fe",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.Drawing.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "435cc673a1aba5af488d8af379d96f7e351a4b5ed2a1772892287a8268567deb",
+      "official_sha256": "435cc673a1aba5af488d8af379d96f7e351a4b5ed2a1772892287a8268567deb",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.EnterpriseServices.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "03f240d259b9cf27dbc5c9e8f42b8746a50cc5c52395d8e2de5730321f9de3b8",
+      "official_sha256": "03f240d259b9cf27dbc5c9e8f42b8746a50cc5c52395d8e2de5730321f9de3b8",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.IO.Compression.FileSystem.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "02f749fbe31e54cd8b86a35738e1dddae00ccc2e9fdb8990b93f1a494e6e753a",
+      "official_sha256": "02f749fbe31e54cd8b86a35738e1dddae00ccc2e9fdb8990b93f1a494e6e753a",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.IO.Compression.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "15e84f38fb5e6bb926fe92a79374a083b8dfbabfa11f8cd1d409f21b98447cfd",
+      "official_sha256": "15e84f38fb5e6bb926fe92a79374a083b8dfbabfa11f8cd1d409f21b98447cfd",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.Net.Http.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "622a9cf93ef5a5c080106aba2cfa1845be1385116582a2931c17447980795bda",
+      "official_sha256": "622a9cf93ef5a5c080106aba2cfa1845be1385116582a2931c17447980795bda",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.Numerics.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "445835166650cbb13f31100336d3f97f12f28809f7df21c03378f50bd278caf3",
+      "official_sha256": "445835166650cbb13f31100336d3f97f12f28809f7df21c03378f50bd278caf3",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.Runtime.Serialization.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "165701537fc0224777c707306875202207e949bea533c84554c2dea5c348c303",
+      "official_sha256": "165701537fc0224777c707306875202207e949bea533c84554c2dea5c348c303",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.Security.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "99d21e442e7e5f42f06d66544ed0ee4ba32b61fdf11734678bcfa80722eb641e",
+      "official_sha256": "99d21e442e7e5f42f06d66544ed0ee4ba32b61fdf11734678bcfa80722eb641e",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.ServiceModel.Internals.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "5f926225818163439d823f9ef0f6e798e16604d8b75b66f22a133b40615f1b05",
+      "official_sha256": "5f926225818163439d823f9ef0f6e798e16604d8b75b66f22a133b40615f1b05",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.Transactions.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "8983073e9627b1086102a9871a23e2ba53a0bb9fcc76826cab9f5dec9107e21a",
+      "official_sha256": "8983073e9627b1086102a9871a23e2ba53a0bb9fcc76826cab9f5dec9107e21a",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.Xml.Linq.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "f3dfbc94b7031ade45dc5cb9f325b647ba72c87eb6f9a15f7d5a5bd3667ce407",
+      "official_sha256": "f3dfbc94b7031ade45dc5cb9f325b647ba72c87eb6f9a15f7d5a5bd3667ce407",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.Xml.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "be0403b0f3744a317259a1a0e35db7627e059d71e40b895bccdf5d59aa957ed8",
+      "official_sha256": "be0403b0f3744a317259a1a0e35db7627e059d71e40b895bccdf5d59aa957ed8",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/System.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "6e545e4a20b813f8becc9e9bb0a88c3e78f8ce6bd44bf233990841c5efe28232",
+      "official_sha256": "6e545e4a20b813f8becc9e9bb0a88c3e78f8ce6bd44bf233990841c5efe28232",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/mscorlib.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "e4671fcda9a9bc284c6b92ed73b9f0312addc97fb5740794b822ef6e36db1e43",
+      "official_sha256": "e4671fcda9a9bc284c6b92ed73b9f0312addc97fb5740794b822ef6e36db1e43",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/corelib_override_full/netstandard.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "6ae62e082dc494a2433984177f60ca4db5fae69b1f360a8b33754172b310b8c5",
+      "official_sha256": "6ae62e082dc494a2433984177f60ca4db5fae69b1f360a8b33754172b310b8c5",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/hsreplay/hdt_v2.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "cd9f4041ece2f39adc4c734d90399d20947d3c29964dd456961980cb91907e03",
+      "official_sha256": "cd9f4041ece2f39adc4c734d90399d20947d3c29964dd456961980cb91907e03",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/BepInEx/native/hsloader.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "cd9f4041ece2f39adc4c734d90399d20947d3c29964dd456961980cb91907e03",
+      "official_sha256": "cd9f4041ece2f39adc4c734d90399d20947d3c29964dd456961980cb91907e03",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/doorstop_config.ini",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "6388078ec9215abad78193c140ece3127eab671d5da106ea917059ae50d3d07e",
+      "official_sha256": "6388078ec9215abad78193c140ece3127eab671d5da106ea917059ae50d3d07e",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "BepInEx.Runtime/winhttp.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "8c6cdbc38836dee87e3368f5de1994d7c0ccebf29e4ce7aba3c0981f9375412c",
+      "official_sha256": "8c6cdbc38836dee87e3368f5de1994d7c0ccebf29e4ce7aba3c0981f9375412c",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "Data/client-ui.json",
+      "action": "keep",
+      "origin": "own",
+      "current_sha256": "ccc74e25fb86cf4bd13356f6fcddeed122c9e4fc415833e53eb260ec364832be",
+      "official_sha256": null,
+      "reason": ""
+    },
+    {
+      "path": "Data/hdt-by-id.json",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "1b683c7be65f47c84d277044c3bd664eeeeeaf623e888f21b92274a025ec826d",
+      "official_sha256": "1b683c7be65f47c84d277044c3bd664eeeeeaf623e888f21b92274a025ec826d",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "Data/hskeeper-window.json",
+      "action": "keep",
+      "origin": "own",
+      "current_sha256": "33e74af37de69cd6252d5f782e3e170badb9a9aeb3b6fcc0e46827eb6bd410de",
+      "official_sha256": null,
+      "reason": ""
+    },
+    {
+      "path": "Data/logs/controller.log",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "e14c6ce669040ba6de68a79270c54021e0a86a56b23cdedde4c6c5865918b241",
+      "official_sha256": null,
+      "reason": "dev runtime log"
+    },
+    {
+      "path": "HsAuto.CanonicalPackageIntegrity.json",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "6ee5ecc57bca5d532dbaf31e4f61f9b119f3ce4995e911a1a8315afb0e6667fd",
+      "official_sha256": "6ee5ecc57bca5d532dbaf31e4f61f9b119f3ce4995e911a1a8315afb0e6667fd",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "HsAuto.InstalledPackageIntegrity.json",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "e7cb8588109005571ea460248fe727af3b1ede57aac37a3604f768486c15247e",
+      "official_sha256": "e7cb8588109005571ea460248fe727af3b1ede57aac37a3604f768486c15247e",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "HsAuto.PackageInfo.json",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "a42105d7a84999c7ac9325ac354198d5b4346a1cc1512883a0d53311a6980670",
+      "official_sha256": "a42105d7a84999c7ac9325ac354198d5b4346a1cc1512883a0d53311a6980670",
+      "reason": "official build metadata"
+    },
+    {
+      "path": "HsAuto.PackageIntegrity.json",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "c43ab4819449b60bfb6bbcd9f8fba49b08012cbe937214816e6f4cf1878f1ca2",
+      "official_sha256": "c43ab4819449b60bfb6bbcd9f8fba49b08012cbe937214816e6f4cf1878f1ca2",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "HsAuto.RenamedPackageIntegrity.json",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "cea7a7fd7eea06f7b56be0945fa8ca7236167bc4928234de2058b5ba1610184b",
+      "official_sha256": "cea7a7fd7eea06f7b56be0945fa8ca7236167bc4928234de2058b5ba1610184b",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "HsAuto.UpdateSource.json",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "8c71b772040360f339514742d75fcc9a5ba17356d0f18debb3008ef526f89416",
+      "official_sha256": "79cc95067b765ce28650c48c38970307ab225135316d869b16793ac6deea3a5c",
+      "reason": "official Gitee update channel"
+    },
+    {
+      "path": "HsAuto.Updater.exe",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "8497f00e2cdb92f50cf10903e740f2ce3b5435811f46d8e095bafbeaf6b12a3e",
+      "official_sha256": "8497f00e2cdb92f50cf10903e740f2ce3b5435811f46d8e095bafbeaf6b12a3e",
+      "reason": "official binary: update channel"
+    },
+    {
+      "path": "HsAuto.Updater.runtimeconfig.json",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "7e12cc5e51456d3f3f887acd150bfe3d75a9e98818e0eb090cdf69556d03f3f8",
+      "official_sha256": "7e12cc5e51456d3f3f887acd150bfe3d75a9e98818e0eb090cdf69556d03f3f8",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "HsAuto.Watchdog.exe",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "f95ca693522f948f8adbf617378cd6f2302bc2894363dd220e5c6bf308789264",
+      "official_sha256": "f95ca693522f948f8adbf617378cd6f2302bc2894363dd220e5c6bf308789264",
+      "reason": "official binary: update URL/RSA/integrity/restore"
+    },
+    {
+      "path": "HsAuto.Watchdog.runtimeconfig.json",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "b127b4c772ea55edb7d0df74e97488b3f29dc5bef931a1fc3009607bc8899a62",
+      "official_sha256": "b127b4c772ea55edb7d0df74e97488b3f29dc5bef931a1fc3009607bc8899a62",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "HsAuto.WebViewPackageIntegrity.json",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "bad0d5eb25c189c73cbfe1bd6fb1249a13922279d8bfd2110ac2e50615ce832d",
+      "official_sha256": "bad0d5eb25c189c73cbfe1bd6fb1249a13922279d8bfd2110ac2e50615ce832d",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "HsAuto.dll",
+      "action": "keep",
+      "origin": "generated",
+      "current_sha256": "0474e58b01d4d4b8f8d3801b397841b293777e31134bcb6008a0be672cf24583",
+      "official_sha256": null,
+      "reason": ""
+    },
+    {
+      "path": "WebView2Loader.dll",
+      "action": "keep",
+      "origin": "own",
+      "current_sha256": null,
+      "official_sha256": null,
+      "reason": "Microsoft WebView2 native loader required by D6 single-file build"
+    },
+    {
+      "path": "HsAuto.exe",
+      "action": "keep",
+      "origin": "generated",
+      "current_sha256": "23ed9503b7bd82e2dc54733fc0c8d35db876d08783fe3c88fdef870f4f043f15",
+      "official_sha256": "ecd77819ca325e9dbd3da1b4645873efb5d7a888a5bfdd1980b54bd8c9182ed1",
+      "reason": ""
+    },
+    {
+      "path": "HsAuto_脚本客户端图文教程.html",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "2ae0babc9fde3347adc44e429df69e8b825eb029d5980b7316abea09fa296be5",
+      "official_sha256": "2ae0babc9fde3347adc44e429df69e8b825eb029d5980b7316abea09fa296be5",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "READ ME BEFORE USE.txt",
+      "action": "keep",
+      "origin": "own",
+      "current_sha256": "d29a1791a050a4fed437ee198efe0d13155056325956a44a1332fdc1db996548",
+      "official_sha256": null,
+      "reason": ""
+    },
+    {
+      "path": "hdt.dll",
+      "action": "keep",
+      "origin": "generated",
+      "current_sha256": "4ca861f70e1d95b2a34346afdeb2ca1899c4e07fbbc96136bf5c49c9f281da86",
+      "official_sha256": "27eb874f6a1c82a4cbf145cb6d0f192db63bdca5fb9e83f7922f37e7a252911c",
+      "reason": ""
+    },
+    {
+      "path": "hdt_v3.dll",
+      "action": "keep",
+      "origin": "official-runtime",
+      "current_sha256": "5680d626c43528ed90f49da43f2df5158ac6fbd4ee92a3be344e19ed904bb8d5",
+      "official_sha256": "5680d626c43528ed90f49da43f2df5158ac6fbd4ee92a3be344e19ed904bb8d5",
+      "reason": "declared official runtime"
+    },
+    {
+      "path": "hsd.dll",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "27eb874f6a1c82a4cbf145cb6d0f192db63bdca5fb9e83f7922f37e7a252911c",
+      "official_sha256": "27eb874f6a1c82a4cbf145cb6d0f192db63bdca5fb9e83f7922f37e7a252911c",
+      "reason": "official hdt.dll copy"
+    },
+    {
+      "path": "hsdk.dll",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "27eb874f6a1c82a4cbf145cb6d0f192db63bdca5fb9e83f7922f37e7a252911c",
+      "official_sha256": "27eb874f6a1c82a4cbf145cb6d0f192db63bdca5fb9e83f7922f37e7a252911c",
+      "reason": "official hdt.dll copy"
+    },
+    {
+      "path": "hsmm.dll",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "27eb874f6a1c82a4cbf145cb6d0f192db63bdca5fb9e83f7922f37e7a252911c",
+      "official_sha256": "27eb874f6a1c82a4cbf145cb6d0f192db63bdca5fb9e83f7922f37e7a252911c",
+      "reason": "official hdt.dll copy"
+    },
+    {
+      "path": "hswebcompat.dll",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "5680d626c43528ed90f49da43f2df5158ac6fbd4ee92a3be344e19ed904bb8d5",
+      "official_sha256": "5680d626c43528ed90f49da43f2df5158ac6fbd4ee92a3be344e19ed904bb8d5",
+      "reason": "official hdt_v3.dll copy"
+    },
+    {
+      "path": "tutorial-assets/049-console.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "a5846d3ac7429531a2c8a2b09db2c64e86c4f031226fc5f145b9d7104c19a59f",
+      "official_sha256": "a5846d3ac7429531a2c8a2b09db2c64e86c4f031226fc5f145b9d7104c19a59f",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/049-details.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "85e03b7aca5a04987ecf1f3d3482d5fbcbeba76b6a4f884d2e9382f04ec6c804",
+      "official_sha256": "85e03b7aca5a04987ecf1f3d3482d5fbcbeba76b6a4f884d2e9382f04ec6c804",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/049-license.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "765568d8c1e5df3cee38f439503348a21d7d9ef286328667b9eef89a9335b5da",
+      "official_sha256": "765568d8c1e5df3cee38f439503348a21d7d9ef286328667b9eef89a9335b5da",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/049-login-cn.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "2763082be29ce7ea1afd179f243c8e08fe76b79781df391f70ea7a9646a8fd0e",
+      "official_sha256": "2763082be29ce7ea1afd179f243c8e08fe76b79781df391f70ea7a9646a8fd0e",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/049-login-global.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "eb8a222ef745879125be617f67f941501fad131ad93c9381708eab01e9553cb5",
+      "official_sha256": "eb8a222ef745879125be617f67f941501fad131ad93c9381708eab01e9553cb5",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/049-login-ready.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "e54f9408ab6a5f36d71f830763eebbb8b3da8536a778d7a8620f60aadea4b2c0",
+      "official_sha256": "e54f9408ab6a5f36d71f830763eebbb8b3da8536a778d7a8620f60aadea4b2c0",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/049-settings.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "6307c028fbaa5aa670cf86bbc32b4d70fd45363b2ac93c5d6f99b2a74603e187",
+      "official_sha256": "6307c028fbaa5aa670cf86bbc32b4d70fd45363b2ac93c5d6f99b2a74603e187",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/049-stats.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "34e401ad87555e3195ede27f35c62b78b7d210778d667f7e3bd4d5aad510eac3",
+      "official_sha256": "34e401ad87555e3195ede27f35c62b78b7d210778d667f7e3bd4d5aad510eac3",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/057-details.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "27651f689fd0aa209a77bbb3cc1200acf32406490302e19dab9a43f16041c1a4",
+      "official_sha256": "27651f689fd0aa209a77bbb3cc1200acf32406490302e19dab9a43f16041c1a4",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/057-settings.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "e8a77c74386bfcce769569dfb8bcf8bd5898d8c2c271e172f81870d41a943e6c",
+      "official_sha256": "e8a77c74386bfcce769569dfb8bcf8bd5898d8c2c271e172f81870d41a943e6c",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/057-stats.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "43c303742ee49fee853b6590031b138c2ba2a1bd961fb9a92f948e6812d247a3",
+      "official_sha256": "43c303742ee49fee853b6590031b138c2ba2a1bd961fb9a92f948e6812d247a3",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/heisha-wordmark.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "d3f2bad02f06538c7aaba641a89fec3c168787a2a307cdcbccb943cd45760c5a",
+      "official_sha256": "d3f2bad02f06538c7aaba641a89fec3c168787a2a307cdcbccb943cd45760c5a",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/tutorial-assets/049-console.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "a5846d3ac7429531a2c8a2b09db2c64e86c4f031226fc5f145b9d7104c19a59f",
+      "official_sha256": "a5846d3ac7429531a2c8a2b09db2c64e86c4f031226fc5f145b9d7104c19a59f",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/tutorial-assets/049-details.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "85e03b7aca5a04987ecf1f3d3482d5fbcbeba76b6a4f884d2e9382f04ec6c804",
+      "official_sha256": "85e03b7aca5a04987ecf1f3d3482d5fbcbeba76b6a4f884d2e9382f04ec6c804",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/tutorial-assets/049-license.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "765568d8c1e5df3cee38f439503348a21d7d9ef286328667b9eef89a9335b5da",
+      "official_sha256": "765568d8c1e5df3cee38f439503348a21d7d9ef286328667b9eef89a9335b5da",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/tutorial-assets/049-login-cn.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "2763082be29ce7ea1afd179f243c8e08fe76b79781df391f70ea7a9646a8fd0e",
+      "official_sha256": "2763082be29ce7ea1afd179f243c8e08fe76b79781df391f70ea7a9646a8fd0e",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/tutorial-assets/049-login-global.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "eb8a222ef745879125be617f67f941501fad131ad93c9381708eab01e9553cb5",
+      "official_sha256": "eb8a222ef745879125be617f67f941501fad131ad93c9381708eab01e9553cb5",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/tutorial-assets/049-login-ready.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "e54f9408ab6a5f36d71f830763eebbb8b3da8536a778d7a8620f60aadea4b2c0",
+      "official_sha256": "e54f9408ab6a5f36d71f830763eebbb8b3da8536a778d7a8620f60aadea4b2c0",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/tutorial-assets/049-settings.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "6307c028fbaa5aa670cf86bbc32b4d70fd45363b2ac93c5d6f99b2a74603e187",
+      "official_sha256": "6307c028fbaa5aa670cf86bbc32b4d70fd45363b2ac93c5d6f99b2a74603e187",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/tutorial-assets/049-stats.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "34e401ad87555e3195ede27f35c62b78b7d210778d667f7e3bd4d5aad510eac3",
+      "official_sha256": "34e401ad87555e3195ede27f35c62b78b7d210778d667f7e3bd4d5aad510eac3",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/tutorial-assets/057-details.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "27651f689fd0aa209a77bbb3cc1200acf32406490302e19dab9a43f16041c1a4",
+      "official_sha256": "27651f689fd0aa209a77bbb3cc1200acf32406490302e19dab9a43f16041c1a4",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/tutorial-assets/057-settings.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "e8a77c74386bfcce769569dfb8bcf8bd5898d8c2c271e172f81870d41a943e6c",
+      "official_sha256": "e8a77c74386bfcce769569dfb8bcf8bd5898d8c2c271e172f81870d41a943e6c",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/tutorial-assets/057-stats.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "43c303742ee49fee853b6590031b138c2ba2a1bd961fb9a92f948e6812d247a3",
+      "official_sha256": "43c303742ee49fee853b6590031b138c2ba2a1bd961fb9a92f948e6812d247a3",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "tutorial-assets/tutorial-assets/heisha-wordmark.png",
+      "action": "remove",
+      "origin": "remove",
+      "current_sha256": "d3f2bad02f06538c7aaba641a89fec3c168787a2a307cdcbccb943cd45760c5a",
+      "official_sha256": "d3f2bad02f06538c7aaba641a89fec3c168787a2a307cdcbccb943cd45760c5a",
+      "reason": "official tutorial/residue"
+    },
+    {
+      "path": "环境安装包/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+      "action": "keep",
+      "origin": "own",
+      "current_sha256": "d3cbe8fedb104282d745fff106993efead51ae94f5595a4e75804446a974f9c3",
+      "official_sha256": null,
+      "reason": ""
+    },
+    {
+      "path": "环境安装包/vc_redist.x64.exe",
+      "action": "keep",
+      "origin": "own",
+      "current_sha256": "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
+      "official_sha256": null,
+      "reason": ""
+    },
+    {
+      "path": "环境安装包/vc_redist.x86.exe",
+      "action": "keep",
+      "origin": "own",
+      "current_sha256": "0c09f2611660441084ce0df425c51c11e147e6447963c3690f97e0b25c55ed64",
+      "official_sha256": null,
+      "reason": ""
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+JiuZhang-HsAuto · 使用前必读
+============================================================
+
+这是从源码构建的炉石自动化客户端。它不是官方 HsAuto、网易或暴雪产品，
+与上述各方均无关联。请仅在你拥有或获授权使用的账号和系统上运行。
+
+一、运行环境
+  1. Windows 10 1809+ / Windows 11，64 位。
+  2. Microsoft Edge WebView2 Runtime（新 UI 与战网登录窗需要）。
+  3. Visual C++ 2015-2022 Redistributable x64/x86（注入炉石/BepInEx 需要）。
+  4. 炉石传说 + Battle.net 客户端，以及 BepInEx 5.4.x / Doorstop。
+  5. 以管理员身份运行 HsAuto.exe。
+  6. 可选：网易炉石盒子 HSAng（Box/AI2/AI3 鉴权使用，不随包分发）。
+
+二、数据位置
+  - 账号、设置、卡组、DPAPI 战网 Token：
+      %LOCALAPPDATA%\HsAuto\
+  - 网易盒子配置：
+      %APPDATA%\HSAng\
+  - AI2/AI3 会话 profile：
+      %LOCALAPPDATA%\HsAuto\Ai2\request-profile.dpapi
+
+三、注意
+  - 游戏自动化可能违反游戏服务条款并导致封号，风险由使用者承担。
+  - 不要在公开渠道分享账号、Token、DPAPI 文件或完整运行日志。
+  - 完整构建需要你合法持有的官方 0.9.75 运行包、游戏程序集和安装包；
+    这些内容不随本仓库分发。详见 docs/ENVIRONMENT.md。
+  - 许可证与第三方声明见 LICENSE、NOTICE.md、THIRD-PARTY-NOTICES.md。

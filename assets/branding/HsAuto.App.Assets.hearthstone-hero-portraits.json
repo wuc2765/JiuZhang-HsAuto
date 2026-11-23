@@ -1,0 +1,46 @@
+{
+  "死亡骑士": {
+    "hero": "巫妖王",
+    "url": "https://art.hearthstonejson.com/v1/256x/HERO_11.jpg"
+  },
+  "恶魔猎手": {
+    "hero": "伊利丹·怒风",
+    "url": "https://art.hearthstonejson.com/v1/256x/HERO_10.jpg"
+  },
+  "德鲁伊": {
+    "hero": "玛法里奥·怒风",
+    "url": "https://art.hearthstonejson.com/v1/256x/HERO_06.jpg"
+  },
+  "猎人": {
+    "hero": "雷克萨",
+    "url": "https://art.hearthstonejson.com/v1/256x/HERO_05.jpg"
+  },
+  "法师": {
+    "hero": "吉安娜·普罗德摩尔",
+    "url": "https://art.hearthstonejson.com/v1/256x/HERO_08.jpg"
+  },
+  "圣骑士": {
+    "hero": "乌瑟尔·光明使者",
+    "url": "https://art.hearthstonejson.com/v1/256x/HERO_04.jpg"
+  },
+  "牧师": {
+    "hero": "安度因·乌瑞恩",
+    "url": "https://art.hearthstonejson.com/v1/256x/HERO_09.jpg"
+  },
+  "潜行者": {
+    "hero": "瓦莉拉·萨古纳尔",
+    "url": "https://art.hearthstonejson.com/v1/256x/HERO_03.jpg"
+  },
+  "萨满祭司": {
+    "hero": "萨尔",
+    "url": "https://art.hearthstonejson.com/v1/256x/HERO_02.jpg"
+  },
+  "术士": {
+    "hero": "古尔丹",
+    "url": "https://art.hearthstonejson.com/v1/256x/HERO_07.jpg"
+  },
+  "战士": {
+    "hero": "加尔鲁什·地狱咆哮",
+    "url": "https://art.hearthstonejson.com/v1/256x/HERO_01.jpg"
+  }
+}
