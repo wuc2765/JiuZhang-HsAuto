@@ -19,11 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-This MIT license applies only to original contributions made for the
-JiuZhang-HsAuto cleanup: build scripts, documentation, UI assets and the
-changes authored in this repository. It does not grant rights to upstream
-HsAuto code, Hearthstone, HSAng, BepInEx, WebView2, SQLite or other
-third-party components. See NOTICE.md and THIRD-PARTY-NOTICES.md.
