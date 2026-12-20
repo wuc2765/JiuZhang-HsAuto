@@ -73,12 +73,22 @@ input,select{user-select:text}input[type=checkbox]{accent-color:var(--el-color-p
 /* Meaningful, readable colors are shared by both theme variants. */
 :root{--ui-green:#246b45;--ui-blue:#285f99;--ui-gold:#96621b;--ui-violet:#76529d;--ui-orange:#995710;--ui-red:#ac3838;--ui-muted:#626c7a;--el-text-color-secondary:#667080}
 .row-button .icon{font-size:13px}.row-button{gap:4px}
-.row-button.action-start{color:var(--ui-green);background:#eaf6ee;border-color:#acd4b9}
-.row-button.action-start:hover{background:#d4ecdd;border-color:#70ac86}
-.row-button.action-client{color:var(--ui-blue);background:#edf4fc;border-color:#b8cfe9}
-.row-button.action-client:hover{background:#dbeafa;border-color:#8cb3dc}
-.row-button.action-stop{color:var(--ui-orange);background:#fff1df;border-color:#e7bf89}
-.row-button.action-stop:hover{background:#fce3c0;border-color:#dca04f}
+.row-button.action-start{--toggle-bg:#15803d}
+.row-button.action-client{--toggle-bg:#2563eb}
+.row-button.action-stop{--toggle-bg:#dc2626}
+.el-button.row-button:is(.action-start,.action-client,.action-stop){color:#fff;background:var(--toggle-bg);border-color:var(--toggle-bg)}
+.el-button.row-button:is(.action-start,.action-client,.action-stop):hover{filter:brightness(.91)}
+.collection-header,.collection-actions,.collection-header h2{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.collection-header{justify-content:space-between}
+.collection-header h2{font-size:14px;margin:0;color:var(--primary-700)}
+.collection-header p,.collection-section .pack-progress{color:#536278;font-size:12px;margin:5px 0 0;overflow-wrap:anywhere}
+.collection-actions .el-button{margin:0;max-width:100%;white-space:normal;height:auto;min-height:32px}
+.collection-actions .cancel-opening{color:#b91c1c;background:#fff5f5;border-color:#f3b6b6}
+.rarity-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(146px,100%),1fr));gap:8px;margin-top:12px}
+.rarity-counts span{font-size:13px;font-weight:600;text-align:center;font-variant-numeric:tabular-nums;border-radius:7px;padding:9px 4px;color:#475569;background:#f1f5f9}
+.rarity-counts span:nth-child(2){color:#175bbb;background:#edf5ff}
+.rarity-counts span:nth-child(3){color:#8139b6;background:#f8f1ff}
+.rarity-counts span:nth-child(4){color:#a65309;background:#fff4e3}
 .account-status{display:inline-flex;align-items:center;gap:5px;border-radius:4px;padding:2px 6px;font-size:11px;line-height:1.6}
 .account-status:empty{display:none}.account-status::before{content:'';width:5px;height:5px;border-radius:50%;background:currentColor;flex:none}
 .status-running{color:var(--ui-green);background:#eaf6ee}.status-waiting{color:var(--ui-orange);background:#fff1df}
@@ -105,6 +115,18 @@ input,select{user-select:text}input[type=checkbox]{accent-color:var(--el-color-p
 
 /* Four always-visible tools, each with its own recognizable treatment. */
 .console-actions{padding:5px 0;gap:6px;max-height:40vh;overflow-y:auto;scrollbar-width:thin}
+#consoleQuickOptions{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;max-width:100%;padding:0 6px}
+.quick-option{display:inline-flex;align-items:center;gap:6px;min-height:28px;font-size:12px;color:var(--el-text-color-regular);white-space:nowrap;cursor:pointer}
+.quick-option .el-switch{width:32px;height:18px}
+.quick-option .el-switch::after{width:14px;height:14px}
+.quick-option .el-switch.on::after{left:16px}
+.quick-option .el-switch:focus-visible{outline:2px solid var(--primary-700);outline-offset:2px}
+.quick-option .el-switch:disabled+span{opacity:.6;cursor:not-allowed}
+.account-expiry{display:flex;align-items:center;width:100%;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:12px}
+#page-console .account-expiry .cell-input{flex:1 1 auto;width:0;min-width:0;padding:2px 3px;font-variant-numeric:tabular-nums}
+.expiry-days{flex:none;color:var(--primary-700);font-weight:600}
+.account-expiry:focus-within .expiry-days{display:none}
+@media(max-width:1320px){#consoleQuickOptions{order:1;padding:0;gap:4px 14px}.console-actions{row-gap:3px}}
 .console-actions .el-button.tool-repair:not(:disabled){color:#fff;background:#79539b;border-color:#79539b}
 .console-actions .el-button.tool-repair:not(:disabled):hover{background:#664387;border-color:#664387}
 .console-actions .el-button.tool-arrange:not(:disabled){color:#285f99;background:#fff;border-color:#91b4da}
@@ -306,3 +328,6 @@ input,select{user-select:text}input[type=checkbox]{accent-color:var(--el-color-p
 /* Keep clock fields compact while preserving the common responsive settings grid. */
 .setting-values .el-input:has(input[type="time"]) { width:160px; max-width:100%; flex:0 1 160px; }
 .setting-values input[type="time"] { font-variant-numeric:tabular-nums; }
+.setting-values.arena-budget-values { flex-wrap:wrap; }
+.arena-budget-values>.el-input { width:130px; flex:0 1 130px; }
+.arena-budget-values>.el-button { max-width:100%; white-space:normal; }

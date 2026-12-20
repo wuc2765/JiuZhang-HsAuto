@@ -72,6 +72,8 @@ public class Form1 : Form
 
 	private sealed record BaiWindowPlacement(int Width96, int Height96, bool Maximized);
 
+	private sealed record CollectionView(bool enabled, bool refreshing, bool opening, bool cancelling, string title, string[] labels, string hint, string packs);
+
 	private sealed record QueuedClientStart(long Order, bool StartBot, string Source, bool IgnoreSchedule, bool RequiresAutoRun, long Revision);
 
 	private enum AccountRowMove
@@ -149,6 +151,10 @@ public class Form1 : Form
 		public object Runner { get; }
 
 		public INeteaseSharedAuthenticationPreparation? SharedAuthentication { get; init; }
+
+		public NeteaseBoxConstructedStrategy? BoxConstructedStrategy { get; init; }
+
+		public NeteaseBoxLegendPatchPreparation LegendPatchPreparation { get; } = new NeteaseBoxLegendPatchPreparation();
 
 		public QuestAutomationCoordinator QuestCoordinator { get; }
 
@@ -554,6 +560,36 @@ public class Form1 : Form
 
 	private int _baiLogExpansionHeight;
 
+	private const string PackSource = "一键开启所有卡包";
+
+	private readonly Dictionary<string, CancellationTokenSource> _packJobs = new Dictionary<string, CancellationTokenSource>(StringComparer.Ordinal);
+
+	private readonly Dictionary<string, string> _packMessages = new Dictionary<string, string>(StringComparer.Ordinal);
+
+	private readonly Dictionary<string, ManagedClientIdentity> _collectionAttempts = new Dictionary<string, ManagedClientIdentity>(StringComparer.Ordinal);
+
+	private readonly Dictionary<string, ManagedClientIdentity> _collectionSuccess = new Dictionary<string, ManagedClientIdentity>(StringComparer.Ordinal);
+
+	private readonly Dictionary<string, ManagedClientIdentity> _collectionObservers = new Dictionary<string, ManagedClientIdentity>(StringComparer.Ordinal);
+
+	private readonly HashSet<string> _collectionReads = new HashSet<string>(StringComparer.Ordinal);
+
+	private readonly Dictionary<string, string> _collectionMessages = new Dictionary<string, string>(StringComparer.Ordinal);
+
+	private BotSettings _collectionSettings = new BotSettings();
+
+	private Button? _openPacksButton;
+
+	private Button? _refreshCollectionButton;
+
+	private Label? _collectionTitle;
+
+	private Label? _packStatusLabel;
+
+	private Label? _collectionHint;
+
+	private readonly List<Label> _rarityLabels = new List<Label>();
+
 	private CheckBox maxConcurrentClientsCheckBox;
 
 	private NumericUpDown maxConcurrentClientsNumeric;
@@ -584,9 +620,7 @@ public class Form1 : Form
 
 	private readonly Dictionary<string, long> _concurrencyCancellationRevisions = new Dictionary<string, long>(StringComparer.Ordinal);
 
-	private const string UnityBridgePluginFileName = "hdt.dll";
-
-	private const string LegacyUnityBridgePluginFileName = "HsAuto.UnityBridge.dll";
+	private const string UnityBridgePluginFileName = "overlay_bridge.dll";
 
 	private const string LegacyUnityBridgePluginFileStem = "HsAuto.UnityBridge";
 
@@ -783,6 +817,8 @@ public class Form1 : Form
 	private string? _runtimeSettingsEditingAccountId;
 
 	private bool _neteaseBoxLegendRankPatchOperationRunning;
+
+	private readonly SemaphoreSlim _neteaseBoxLegendRankPatchGate = new SemaphoreSlim(1, 1);
 
 	private bool _shutdownCloseInProgress;
 
@@ -1109,6 +1145,10 @@ public class Form1 : Form
 
 	private CheckBox spendAllGoldOnArenaTicketsCheckBox;
 
+	private TextBox _arenaTicketGoldBudget;
+
+	private Button _resetArenaTicketBudget;
+
 	private CheckBox arenaAi2LowWinRateCheckBox;
 
 	private NumericUpDown arenaAi2LowWinRateThresholdNumeric;
@@ -1389,6 +1429,10 @@ public class Form1 : Form
 
 	private TextBox _dailyShutdownTime;
 
+	private CheckBox _weeklyRestartCheckBox;
+
+	private ComboBox _weeklyRestartDay;
+
 	private readonly DailyPowerSchedule _dailyPowerSchedule = new DailyPowerSchedule();
 
 	private readonly ConcurrentDictionary<string, byte> _stopAfterCurrentGames = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
@@ -1399,7 +1443,7 @@ public class Form1 : Form
 
 	private bool _powerTickBusy;
 
-	private bool _closeToTray = true;
+	private bool _closeToTray;
 
 	private NotifyIcon? _trayIcon;
 
@@ -1412,6 +1456,12 @@ public class Form1 : Form
 	private CheckBox runtimeRewardTrackCheckBox;
 
 	private CheckBox runtimeAchievementsCheckBox;
+	private CheckBox runtimeJourneyCheckBox;
+	private CheckBox runtimeKeepFriendlyCheckBox;
+	private CheckBox runtimeCollectionCheckBox;
+	private CheckBox _globalHearthstonePathEnabled;
+	private TextBox _globalHearthstonePath;
+	private Button _browseGlobalHearthstonePath;
 
 	private CheckBox studioWindowLayoutCheckBox;
 
@@ -1489,9 +1539,9 @@ public class Form1 : Form
 
 	private string HearthstoneExePath => Path.Combine(_hearthstoneRoot, "Hearthstone.exe");
 
-	private string PluginDirectory => Path.Combine(_hearthstoneRoot, "BepInEx", "plugins");
+	private string PluginDirectory => Path.Combine(GetHearthstonePathOverride() ?? _hearthstoneRoot, "BepInEx", "plugins");
 
-	private string PluginTargetPath => Path.Combine(PluginDirectory, "hdt.dll");
+	private string PluginTargetPath => Path.Combine(PluginDirectory, UnityBridgePluginFileName);
 
 	private bool CanUseStandardLadderRankPatch => true;
 
@@ -1760,6 +1810,10 @@ public class Form1 : Form
 			CancelOneGameStopRequest(account.Id);
 		}
 		CancelDeckImport(account.Id);
+		if (_packJobs.TryGetValue(account.Id, out CancellationTokenSource packJob))
+		{
+			packJob.Cancel();
+		}
 		if (TryGetBotSession(account.Id, out BotAccountSession session2))
 		{
 			session2.ConfigurationChangePending = false;
@@ -1804,19 +1858,20 @@ public class Form1 : Form
 			BackColor = PageBackColor,
 			Padding = new Padding(14, 10, 14, 10),
 			ColumnCount = 1,
-			RowCount = 4,
-			ColumnStyles = 
+			RowCount = 5,
+			ColumnStyles =
 			{
 				new ColumnStyle(SizeType.Percent, 100f)
 			},
-			RowStyles = 
+			RowStyles =
 			{
+				new RowStyle(SizeType.AutoSize),
 				new RowStyle(SizeType.AutoSize),
 				new RowStyle(SizeType.AutoSize),
 				new RowStyle(SizeType.Absolute, 168f),
 				new RowStyle(SizeType.Absolute, 52f)
 			},
-			Controls = 
+			Controls =
 			{
 				{
 					BuildAccountDetailsSelector(),
@@ -1829,9 +1884,14 @@ public class Form1 : Form
 					1
 				},
 				{
-					BuildAccountDetailsQuestCard(),
+					BuildAccountCollectionCard(),
 					0,
 					2
+				},
+				{
+					BuildAccountDetailsQuestCard(),
+					0,
+					3
 				}
 			}
 		};
@@ -1844,7 +1904,7 @@ public class Form1 : Form
 			Text = "数据说明：等级、资源、标准/狂野段位、战棋分数和任务来自炉石客户端；今日增量、挂机时长与日均值按账号保存在本机，程序升级不会清除。",
 			TextAlign = ContentAlignment.TopLeft
 		};
-		tableLayoutPanel.Controls.Add(control, 0, 3);
+		tableLayoutPanel.Controls.Add(control, 0, 4);
 		return tableLayoutPanel;
 	}
 
@@ -2603,7 +2663,7 @@ public class Form1 : Form
 
 	private async Task RefreshAccountDetailsAsync(LoginCredential account, bool force)
 	{
-		if (!_accountDetailsRuntimeEnabled || (!force && !_connectedClientAccountIds.Contains(account.Id)) || (!force && IsAccountDetailsAutomaticRefreshBlocked(account.Id)) || !_accountDetailRefreshesInFlight.TryAdd(account.Id, 0))
+		if (!_accountDetailsRuntimeEnabled || (!force && !_connectedClientAccountIds.Contains(account.Id)) || _packJobs.ContainsKey(account.Id) || (!force && IsAccountDetailsAutomaticRefreshBlocked(account.Id)) || !_accountDetailRefreshesInFlight.TryAdd(account.Id, 0))
 		{
 			return;
 		}
@@ -2915,6 +2975,7 @@ public class Form1 : Form
 
 	private void UpdateAccountDetailsValues(AccountProgressSummary? summary)
 	{
+		ShowCollection(GetSelectedAccountDetailsId());
 		_trackEndLabel.Text = TrackExpiryText(summary);
 		accountDetailsBattleTagLabel.Text = (string.IsNullOrWhiteSpace(summary?.BattleTag) ? "战网昵称 · 尚未读取" : summary.BattleTag);
 		accountDetailsBattleTagLabel.Tag = !string.IsNullOrWhiteSpace(summary?.BattleTag);
@@ -3606,6 +3667,107 @@ public class Form1 : Form
 		return new NewcomerEligibilityProbeResult(account, Ready: false);
 	}
 
+	private Control BuildArenaTicketBudgetSettings()
+	{
+		_arenaTicketGoldBudget = new TextBox
+		{
+			Name = "ArenaTicketGoldBudget",
+			Width = 130,
+			MaxLength = 19,
+			PlaceholderText = "金额，留空全部"
+		};
+		_resetArenaTicketBudget = CreateButton("重设本账号额度", SecondaryButtonColor);
+		_resetArenaTicketBudget.AutoSize = true;
+		_resetArenaTicketBudget.Click += (object? _, EventArgs _) =>
+		{
+			ResetArenaTicketBudget();
+		};
+		_arenaTicketGoldBudget.Leave += (object? _, EventArgs _) =>
+		{
+			if (!_loadingSettingsIntoUi && TryReadArenaTicketGoldBudget(out var _))
+			{
+				SaveSettings(ReadSettingsFromUi());
+			}
+		};
+		uiToolTip.SetToolTip(_arenaTicketGoldBudget, "留空购买全部；填写非负整数后，按本账号跨脚本和电脑重启累计限额购买（0表示不买）。修改金额只调整总上限，不清空累计。重新给额度时，选择单个账号、停止脚本，再点击“重设本账号额度”。保存后下次启动生效。");
+		uiToolTip.SetToolTip(_resetArenaTicketBudget, "留空购买全部；填写非负整数后，按本账号跨脚本和电脑重启累计限额购买（0表示不买）。修改金额只调整总上限，不清空累计。重新给额度时，选择单个账号、停止脚本，再点击“重设本账号额度”。保存后下次启动生效。");
+		return UiLayout.WrappingInline(spendAllGoldOnArenaTicketsCheckBox, _arenaTicketGoldBudget, _resetArenaTicketBudget);
+	}
+
+	private void LoadArenaTicketBudgetSettings(BotSettings settings)
+	{
+		_arenaTicketGoldBudget.Text = settings.ArenaTicketGoldBudget?.ToString(CultureInfo.InvariantCulture) ?? "";
+		_resetArenaTicketBudget.Enabled = !string.IsNullOrWhiteSpace(_runtimeSettingsEditingAccountId);
+	}
+
+	private bool TryReadArenaTicketGoldBudget(out long? budget)
+	{
+		string text = _arenaTicketGoldBudget.Text.Trim();
+		budget = null;
+		if (text.Length == 0)
+		{
+			return true;
+		}
+		if (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var result))
+		{
+			return false;
+		}
+		budget = result;
+		return true;
+	}
+
+	private void ValidateArenaTicketGoldBudget()
+	{
+		if (!TryReadArenaTicketGoldBudget(out var _))
+		{
+			throw new ArgumentException("购票金额请填写非负整数，或留空购买全部。");
+		}
+	}
+
+	private static string ArenaTicketBudgetOwner(LoginCredential account)
+	{
+		string tokenOwnerKey = LoginCredentialStore.GetTokenOwnerKey(account.Token);
+		if (string.IsNullOrWhiteSpace(tokenOwnerKey))
+		{
+			throw new InvalidOperationException("无法确认购票额度的账号归属，请先绑定有效Token。");
+		}
+		return account.Region + ":" + tokenOwnerKey;
+	}
+
+	private static ArenaTicketBudget? CreateArenaTicketBudget(LoginCredential account, BotSettings settings)
+	{
+		if (settings.SpendAllGoldOnArenaTickets)
+		{
+			long? arenaTicketGoldBudget = settings.ArenaTicketGoldBudget;
+			if (arenaTicketGoldBudget.HasValue)
+			{
+				return new ArenaTicketBudget(ArenaTicketBudgetOwner(account), arenaTicketGoldBudget.GetValueOrDefault());
+			}
+		}
+		return null;
+	}
+
+	private void ResetArenaTicketBudget()
+	{
+		try
+		{
+			string text = _runtimeSettingsEditingAccountId ?? throw new InvalidOperationException("请先选择单个账号。");
+			if (IsBotRunning(text) || _accountStarts.ContainsKey(text) || HasPendingAccountRecovery(text) || _concurrencyQueue.ContainsKey(text))
+			{
+				throw new InvalidOperationException("请先停止本账号脚本，再重设购票额度。");
+			}
+			ValidateArenaTicketGoldBudget();
+			LoginCredential account = LoginCredentialStore.LoadById(text) ?? throw new InvalidOperationException("账号已移除。");
+			SaveSettings(ReadSettingsFromUi());
+			ArenaTicketBudget.ResetForAccount(ArenaTicketBudgetOwner(account));
+			AppendLog("[" + GetLogAccount(account) + "] 购票累计已清零，下次启动按当前金额重新计算额度。");
+		}
+		catch (Exception ex)
+		{
+			MessageBox.Show(this, ex.Message, "重设购票额度", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
+		}
+	}
+
 	private DialogResult ShowBaiDialog(Form dialog)
 	{
 		if (_useBaiUi)
@@ -3624,7 +3786,7 @@ public class Form1 : Form
 	{
 		RegisterBaiControls();
 		_baiCustomColumns = _accountGridColumnOrder.Length != 0;
-		Text = "酒章";
+		Text = RuntimeImageLauncher.WindowTitle;
 		mainRootLayout.Visible = !_useBaiUi;
 		if (_useBaiUi)
 		{
@@ -3831,7 +3993,7 @@ public class Form1 : Form
 				result = await ExecuteBaiCommandAsync(rootElement.GetProperty("command").GetString() ?? "", rootElement.GetProperty("args"))
 			}));
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (!MemoryFailure.Is(ex))
 		{
 			PostBaiMessage(view, JsonSerializer.Serialize(new
 			{
@@ -3882,16 +4044,23 @@ public class Form1 : Form
 		Add("policy", "disconnect", "被顶下线自动重启", clientDisconnectAutoRecoveryCheckBox);
 		Add("policy", "disconnectDelay", "被顶下线重启等待（秒）", clientDisconnectRecoveryDelaySecondsNumeric);
 		Add("policy", "tutorial", "启用新手教程（全局）", newcomerTutorialCheckBox);
+		Add("policy", "globalHearthstonePathEnabled", "全局炉石安装目录（默认关闭）", _globalHearthstonePathEnabled);
+		Add("policy", "globalHearthstonePath", "炉石安装目录", _globalHearthstonePath);
 		Add("policy", "arrange", "自动排列窗口", studioWindowLayoutCheckBox);
 		Add("policy", "manualManaged", "手动启动脚本后自动托管", autoRunOnManualScriptStartCheckBox);
 		Add("policy", "automaticUpdateInstall", "自动安装脚本更新（全局）", automaticUpdateInstallCheckBox);
 		Add("policy", "closeToTray", "关闭窗口进入托盘（全局）", _closeToTrayCheckBox);
 		Add("policy", "dailyRestart", "每日重启电脑（全局）", _dailyRestartCheckBox);
 		Add("policy", "dailyRestartTime", "重启时间", _dailyRestartTime);
+		Add("policy", "weeklyRestart", "每周重启电脑（全局，零点）", _weeklyRestartCheckBox);
+		Add("policy", "weeklyRestartDay", "重启日期", _weeklyRestartDay);
 		Add("policy", "dailyShutdown", "每日关机（全局）", _dailyShutdownCheckBox);
 		Add("policy", "dailyShutdownTime", "关机时间", _dailyShutdownTime);
 		Add("policy", "rewardTrack", "自动领取通行证", runtimeRewardTrackCheckBox);
 		Add("policy", "achievements", "自动领取成就与活动奖励", runtimeAchievementsCheckBox);
+		Add("policy", "keepFriendly", "不换友谊赛", runtimeKeepFriendlyCheckBox);
+		Add("policy", "collection", "统计当前版本卡牌收藏进度", runtimeCollectionCheckBox);
+		Add("policy", "journey", "旅途任务完成后自动继续（全局，默认关闭）", runtimeJourneyCheckBox);
 		Add("policy", "loanerEnabled", "指定备阵套牌（全局）", preferredLoanerDeckCheckBox);
 		Add("policy", "loaner", "备阵套牌", preferredLoanerDeckComboBox);
 		Add("policy", "emoteEnabled", "自动回复对手表情", _opponentEmoteReplyCheckBox);
@@ -3937,6 +4106,7 @@ public class Form1 : Form
 		Add("arena", "noGoldTickets", "不用金币主动购买通票", doNotPurchaseArenaTicketsWithGoldCheckBox);
 		Add("arena", "undergroundStop", "解锁地下城以后停止", stopAfterUndergroundArenaUnlockedCheckBox);
 		Add("arena", "allGoldTickets", "将金币全部购买门票", spendAllGoldOnArenaTicketsCheckBox);
+		Add("arena", "arenaGoldBudget", "累计金额上限（金币）", _arenaTicketGoldBudget);
 		Add("arena", "arenaLowWinEnabled", "更强AI2.0/3.0低胜率投降", arenaAi2LowWinRateCheckBox);
 		Add("arena", "arenaLowWin", "投降胜率阈值（%）", arenaAi2LowWinRateThresholdNumeric);
 		Add("arena", "arenaStop", "运行指定轮数后停止", stopAfterArenaRoundsCheckBox);
@@ -3975,6 +4145,8 @@ public class Form1 : Form
 			var (key, value) = array[i];
 			_baiActions.Add(key, value);
 		}
+		_baiActions.Add("resetArenaBudget", _resetArenaTicketBudget);
+		_baiActions.Add("browseGlobalHearthstonePath", _browseGlobalHearthstonePath);
 		void Add(string group, string key2, string label, Control control)
 		{
 			_baiSettings.Add(key2, new BaiSetting(key2, group, label, control));
@@ -4206,6 +4378,7 @@ public class Form1 : Form
 		{
 			accounts = array,
 			selectedId = _baiDetailAccountId,
+			collection = ((_baiDetailAccountId == null) ? null : CollectionDetail(_baiDetailAccountId)),
 			expiry = TrackExpiryText(_remoteProgressByAccountId.GetValueOrDefault(_baiDetailAccountId ?? "")),
 			refreshing = (_baiDetailAccountId != null && _accountDetailRefreshesInFlight.ContainsKey(_baiDetailAccountId)),
 			detail = ((_baiDetailAccountId == null) ? null : BaiAccountDetail(_baiDetailAccountId))
@@ -4618,6 +4791,11 @@ public class Form1 : Form
 						{
 							throw new ArgumentException("内容过长。");
 						}
+						if (value10.Key == "arenaGoldBudget" && !string.IsNullOrWhiteSpace(text5)
+							&& !long.TryParse(text5.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out _))
+						{
+							throw new ArgumentException("购票金额请填写非负整数，或留空购买全部。");
+						}
 						textBox.Text = text5;
 					}
 					else
@@ -4832,6 +5010,28 @@ public class Form1 : Form
 			}
 			return true;
 		}
+		case "openPacks":
+		case "refreshCollection":
+		{
+			string text7 = Text("id");
+			if (_baiPage != "details" || _baiDetailAccountId != text7 || !_accountCache.ContainsKey(text7))
+			{
+				throw new InvalidOperationException("当前账号已变化，请重新选择。");
+			}
+			if (!_startRuntimeServices)
+			{
+				return false;
+			}
+			if (!(command == "openPacks"))
+			{
+				await RefreshExpansionAsync(text7, manual: true, _accountDetailsCancellation.Token);
+			}
+			else
+			{
+				TogglePackOpening(text7);
+			}
+			return true;
+		}
 		case "details":
 		{
 			if (_accountCache.TryGetValue(Text("id"), out LoginCredential value7) && _startRuntimeServices)
@@ -4995,6 +5195,417 @@ public class Form1 : Form
 			_baiBoundsBeforeLog = new Rectangle(Location, new Size(Width, Math.Max(MinimumSize.Height, Height - _baiLogExpansionHeight)));
 		}
 		SaveBaiWindowPlacementAsync();
+	}
+
+	private bool TracksCollection(string id)
+	{
+		return _collectionSettings.AccountModeSettings.GetValueOrDefault(id)?.TrackExpansionCollection ?? _collectionSettings.TrackExpansionCollection;
+	}
+
+	private void CollectionChanged(string id)
+	{
+		if (!IsDisposed && !Disposing)
+		{
+			if (IsSelectedAccountDetails(id))
+			{
+				ShowCollection(id);
+			}
+			if (_baiPage == "details" && _baiDetailAccountId == id)
+			{
+				SendBaiState();
+			}
+		}
+	}
+
+	private async Task ObserveClientCollectionAsync(string id)
+	{
+		if (!TracksCollection(id) || IsBotRunning(id) || _packJobs.ContainsKey(id))
+		{
+			return;
+		}
+		ManagedClientIdentity owner = GetCurrentManagedClientIdentity(id);
+		if ((object)owner == null || owner.StartedAtUtcTicks <= 0 || _collectionObservers.GetValueOrDefault(id) == owner || _collectionAttempts.GetValueOrDefault(id) == owner)
+		{
+			return;
+		}
+		_collectionObservers[id] = owner;
+		using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(_accountDetailsCancellation.Token);
+		deadline.CancelAfter(TimeSpan.FromMinutes(2.0));
+		try
+		{
+			UnityBridgeClient client = new UnityBridgeClient(GetPipeName(id));
+			DateTime? readySince = null;
+			while (!deadline.IsCancellationRequested)
+			{
+				await Task.Delay(2500, deadline.Token);
+				if (!TracksCollection(id) || IsBotRunning(id) || _packJobs.ContainsKey(id) || _collectionAttempts.GetValueOrDefault(id) == owner || GetCurrentManagedClientIdentity(id) != owner || !owner.IsRunning())
+				{
+					break;
+				}
+				BridgeResponse bridgeResponse = await client.SendAsync("mainMenuState", null, 5000, deadline.Token);
+				if (bridgeResponse.Ok && ReadBridgeBoolean(bridgeResponse.Data, "activeGameplay"))
+				{
+					break;
+				}
+				if (!bridgeResponse.Ok || !ReadBridgeBoolean(bridgeResponse.Data, "ready"))
+				{
+					readySince = null;
+					continue;
+				}
+				readySince.GetValueOrDefault();
+				DateTime utcNow;
+				if (!readySince.HasValue)
+				{
+					utcNow = DateTime.UtcNow;
+					readySince = utcNow;
+				}
+				utcNow = DateTime.UtcNow;
+				DateTime? dateTime = readySince;
+				if (utcNow - dateTime < TimeSpan.FromSeconds(3.0))
+				{
+					continue;
+				}
+				if (!IsBotRunning(id) && !_packJobs.ContainsKey(id) && GetCurrentManagedClientIdentity(id) == owner)
+				{
+					await RefreshExpansionAsync(id, manual: false, deadline.Token);
+				}
+				break;
+			}
+		}
+		catch (OperationCanceledException)
+		{
+		}
+		catch (Exception ex2) when (!MemoryFailure.Is(ex2))
+		{
+			AppendLogThreadSafe(RuntimeLogFilter.AccountMarker(id) + " 等待收藏数据时已跳过本次统计，" + ex2.Message);
+		}
+		finally
+		{
+			if (_collectionObservers.GetValueOrDefault(id) == owner)
+			{
+				_collectionObservers.Remove(id);
+			}
+		}
+	}
+
+	private async Task RefreshExpansionAsync(string id, bool manual, CancellationToken token, bool afterOpening = false)
+	{
+		if (!TracksCollection(id) || _collectionReads.Contains(id) || (_packJobs.ContainsKey(id) && !afterOpening))
+		{
+			return;
+		}
+		ManagedClientIdentity owner = GetCurrentManagedClientIdentity(id);
+		if (!manual && !afterOpening && _collectionAttempts.GetValueOrDefault(id) == owner)
+		{
+			return;
+		}
+		if (owner == null || !owner.IsRunning() || IsAccountDetailsAutomaticRefreshBlocked(id))
+		{
+			if (manual)
+			{
+				_collectionMessages[id] = ((owner == null || !owner.IsRunning()) ? "请先打开炉石并进入主界面" : "请在对局结束后刷新");
+				CollectionChanged(id);
+			}
+			return;
+		}
+		_collectionAttempts[id] = owner;
+		_collectionReads.Add(id);
+		_collectionMessages[id] = "正在读取收藏…";
+		CollectionChanged(id);
+		using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+		deadline.CancelAfter(TimeSpan.FromSeconds(5.0));
+		try
+		{
+			BridgeResponse bridgeResponse = await new UnityBridgeClient(GetPipeName(id)).SendAsync("expansionCollection", new
+			{
+				accountId = id,
+				processId = owner.ProcessId,
+				requireHub = !manual
+			}, 4500, deadline.Token);
+			if (!bridgeResponse.Ok)
+			{
+				throw new InvalidOperationException(bridgeResponse.Error);
+			}
+			ExpansionCollectionProgress progress = ExpansionCollectionProgress.FromBridge(bridgeResponse.Data);
+			deadline.Token.ThrowIfCancellationRequested();
+			if (TracksCollection(id) && !(GetCurrentManagedClientIdentity(id) != owner) && owner.IsRunning())
+			{
+				AccountProgressSummary summary = await Task.Run(() => _accountProgressCacheStore.SaveExpansionCollection(id, progress));
+				if (!(GetCurrentManagedClientIdentity(id) != owner) && TracksCollection(id))
+				{
+					_collectionSuccess[id] = owner;
+					UpdateAccountResourcesCell(id, summary);
+					_collectionMessages.Remove(id);
+					AppendLogThreadSafe($"{RuntimeLogFilter.AccountMarker(id)} {progress.Name} · {string.Join("，", progress.Labels())}");
+				}
+			}
+		}
+		catch (Exception ex) when (!MemoryFailure.Is(ex))
+		{
+			bool flag = ((ex is TimeoutException || ex is OperationCanceledException) ? true : false);
+			string text = (flag ? "读取超时" : ex.Message);
+			_collectionMessages[id] = "本次统计已跳过，" + text;
+			AppendLogThreadSafe(RuntimeLogFilter.AccountMarker(id) + " 收藏进度 · " + _collectionMessages[id]);
+		}
+		finally
+		{
+			_collectionReads.Remove(id);
+			if (_collectionMessages.GetValueOrDefault(id) == "正在读取收藏…")
+			{
+				_collectionMessages.Remove(id);
+			}
+			CollectionChanged(id);
+		}
+	}
+
+	private void TogglePackOpening(string id)
+	{
+		if (_packJobs.TryGetValue(id, out CancellationTokenSource value))
+		{
+			value.Cancel();
+			CancelAccountStart(id);
+			_packMessages[id] = "正在取消，等待已提交的批次结算";
+			CollectionChanged(id);
+		}
+		else
+		{
+			if (!_accountCache.TryGetValue(id, out LoginCredential account))
+			{
+				return;
+			}
+			if (IsBotRunning(id) || HasPendingAccountRecovery(id) || _accountStarts.ContainsKey(id) || _concurrencyQueue.ContainsKey(id))
+			{
+				MessageBox.Show(this, "请先停止当前账号的脚本或取消启动，再开启卡包。", "一键开启所有卡包", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
+				return;
+			}
+			OpenAccountPacksAsync(account, (int count) => MessageBox.Show(this, $"账号 {GetAccountDisplayName(account)}（{account.Region}）\n\n本操作会开启当前账号{count}个卡包。\n优先开启追赶包，再开启其他传统卡包（含金色包）。同种每批最多 40 包。\n取消后不再提交下一批，已提交的整批无法撤回。", "一键开启所有卡包", MessageBoxButtons.OKCancel, MessageBoxIcon.Exclamation, MessageBoxDefaultButton.Button2) == DialogResult.OK);
+		}
+	}
+
+	private async Task OpenAccountPacksAsync(LoginCredential account, Func<int, bool> confirm)
+	{
+		string id = account.Id;
+		using (CancellationTokenSource job = CancellationTokenSource.CreateLinkedTokenSource(_recoveryCancellation.Token))
+		{
+			if (!_packJobs.TryAdd(id, job))
+			{
+				return;
+			}
+			CancellationToken ct = job.Token;
+			try
+			{
+				Report("正在准备炉石主界面…");
+				if (IsBotRunning(id) || _accountStarts.ContainsKey(id) || HasPendingAccountRecovery(id) || _concurrencyQueue.ContainsKey(id))
+				{
+					throw new InvalidOperationException("请先停止当前账号的脚本或取消启动。");
+				}
+				if (HasPendingDeckImport(id) || _pendingPowerAction != null || _collectionReads.Contains(id))
+				{
+					throw new InvalidOperationException("当前账号有其他操作正在进行，请稍后重试。");
+				}
+				bool flag = IsExpiredAccount(account);
+				if (!flag)
+				{
+					flag = !(await EnsureLicenseValidForActionAsync("一键开启所有卡包"));
+				}
+				if (flag)
+				{
+					throw new InvalidOperationException("请检查账号与授权状态。");
+				}
+				ct.ThrowIfCancellationRequested();
+				if (!IsClientRunning(id))
+				{
+					Report("正在启动当前账号的炉石，不启动脚本。");
+					await StartAccountAsync(account, startBot: false, "一键开启所有卡包", ignoreScheduleWindow: true);
+					if (!IsClientRunning(id))
+					{
+						CancelConcurrencyStart(id);
+						throw new InvalidOperationException("炉石未能启动，请检查登录状态和并发名额。");
+					}
+				}
+				ct.ThrowIfCancellationRequested();
+				await _accountOperations.RunAsync(id, async (CancellationToken token) =>
+				{
+					ManagedClientIdentity owner = GetCurrentManagedClientIdentity(id);
+					if (IsBotRunning(id) || owner == null || !owner.IsRunning())
+					{
+						throw new InvalidOperationException("客户端已变化或脚本正在运行，请停止脚本后重试。");
+					}
+					UnityBridgeClient client = new UnityBridgeClient(GetPipeName(id));
+					BridgeResponse bridgeResponse = await client.SendAsync("matchmakingState", null, 5000, token);
+					if (!bridgeResponse.Ok || ReadBridgeBoolean(bridgeResponse.Data, "isMatching"))
+					{
+						throw new InvalidOperationException("尚未退出匹配或客户端未就绪，请稍后重试。");
+					}
+					await WaitForAccountMainMenuAsync(account, client, "开包", token);
+					if (_collectionAttempts.GetValueOrDefault(id) != owner)
+					{
+						await RefreshExpansionAsync(id, manual: false, token, afterOpening: true);
+					}
+					ManualPackOpening opener = new ManualPackOpening(client, id, owner.ProcessId);
+					try
+					{
+						await opener.RunAsync((int count) =>
+						{
+							if (IsBotRunning(id) || GetCurrentManagedClientIdentity(id) != owner || !owner.IsRunning() || !_accountCache.ContainsKey(id))
+							{
+								throw new InvalidOperationException("账号状态已变化。");
+							}
+							return confirm(count);
+						}, Report, token);
+					}
+					finally
+					{
+						if (opener.ConfirmedCount > 0 && !IsDisposed && !Disposing && !_recoveryCancellation.IsCancellationRequested && GetCurrentManagedClientIdentity(id) == owner)
+						{
+							await RefreshExpansionAsync(id, manual: false, _recoveryCancellation.Token, afterOpening: true);
+						}
+					}
+				}, null, ct);
+			}
+			catch (OperationCanceledException) when (ct.IsCancellationRequested)
+			{
+				Report("开包已取消，未再提交新卡包。");
+			}
+			catch (Exception ex2) when (!MemoryFailure.Is(ex2))
+			{
+				Report("开包已停止，" + ex2.GetBaseException().Message);
+			}
+			finally
+			{
+				_packJobs.Remove(id);
+				CollectionChanged(id);
+				if (!IsDisposed && !Disposing && IsClientRunning(id) && !IsBotRunning(id))
+				{
+					RefreshAccountDetailsAsync(account, force: true);
+				}
+			}
+		}
+		void Report(string message)
+		{
+			_packMessages[id] = message;
+			AppendLogThreadSafe(RuntimeLogFilter.AccountMarker(id) + " [开包] " + message);
+			CollectionChanged(id);
+		}
+	}
+
+	private CollectionView CollectionDetail(string id)
+	{
+		bool flag = TracksCollection(id);
+		ExpansionCollectionProgress expansionCollectionProgress = ((!flag) ? null : _remoteProgressByAccountId.GetValueOrDefault(id)?.ExpansionCollection);
+		CancellationTokenSource value;
+		return new CollectionView(opening: _packJobs.TryGetValue(id, out value), hint: (!flag) ? "可在运行设置中开启收藏统计" : (_collectionMessages.GetValueOrDefault(id) ?? ((expansionCollectionProgress == null) ? "登录后自动统计，也可手动刷新" : $"更新于 {expansionCollectionProgress.UpdatedAtUtc.ToLocalTime():MM-dd HH:mm} · 同名卡只计一次")), enabled: flag, refreshing: _collectionReads.Contains(id), cancelling: value?.IsCancellationRequested ?? false, title: expansionCollectionProgress?.Name ?? "当前版本收藏", labels: expansionCollectionProgress?.Labels() ?? Array.Empty<string>(), packs: _packMessages.GetValueOrDefault(id) ?? "");
+	}
+
+	private Control BuildAccountCollectionCard()
+	{
+		TableLayoutPanel card = new TableLayoutPanel
+		{
+			Name = "AccountCollectionCard",
+			ColumnCount = 1,
+			RowCount = 2,
+			Dock = DockStyle.Top,
+			AutoSize = true,
+			AutoSizeMode = AutoSizeMode.GrowAndShrink,
+			Padding = new Padding(10, 6, 10, 6),
+			Margin = new Padding(0, 8, 0, 10),
+			BackColor = CardColor,
+			BorderStyle = BorderStyle.FixedSingle
+		};
+		card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+		FlowLayoutPanel header = Row(0);
+		_collectionTitle = TextLabel(PrimaryTextColor, bold: true);
+		_collectionHint = TextLabel(MutedTextColor, bold: false);
+		_packStatusLabel = TextLabel(MutedTextColor, bold: false);
+		_openPacksButton = CreateButton("一键开启所有卡包", PrimaryButtonColor);
+		_openPacksButton.Name = "OpenAccountPacks";
+		_openPacksButton.Click += (object? _, EventArgs _) =>
+		{
+			string selectedAccountDetailsId = GetSelectedAccountDetailsId();
+			if (selectedAccountDetailsId != null)
+			{
+				TogglePackOpening(selectedAccountDetailsId);
+			}
+		};
+		_refreshCollectionButton = CreateButton("刷新收藏", TealButtonColor);
+		_refreshCollectionButton.Name = "RefreshExpansionCollection";
+		_refreshCollectionButton.Click += async (object? _, EventArgs _) =>
+		{
+			string selectedAccountDetailsId = GetSelectedAccountDetailsId();
+			if (selectedAccountDetailsId != null)
+			{
+				await RefreshExpansionAsync(selectedAccountDetailsId, manual: true, _accountDetailsCancellation.Token);
+			}
+		};
+		Button[] array = new Button[2] { _openPacksButton, _refreshCollectionButton };
+		foreach (Button obj in array)
+		{
+			obj.AutoSize = true;
+			obj.Dock = DockStyle.None;
+		}
+		header.Controls.AddRange(new Control[5] { _collectionTitle, _openPacksButton, _refreshCollectionButton, _collectionHint, _packStatusLabel });
+		FlowLayoutPanel flowLayoutPanel = Row(1);
+		string[] array2 = new string[4] { "#475569", "#175BBB", "#8139B6", "#A65309" };
+		for (int num = 0; num < array2.Length; num++)
+		{
+			Label label = TextLabel(ColorTranslator.FromHtml(array2[num]), bold: true);
+			_rarityLabels.Add(label);
+			flowLayoutPanel.Controls.Add(label);
+		}
+		header.SizeChanged += (object? _, EventArgs _) =>
+		{
+			Size size = new Size(Math.Max(100, header.ClientSize.Width - 24), 0);
+			Label packStatusLabel = _packStatusLabel;
+			Size maximumSize = (_collectionHint.MaximumSize = size);
+			packStatusLabel.MaximumSize = maximumSize;
+		};
+		return card;
+		FlowLayoutPanel Row(int row)
+		{
+			FlowLayoutPanel flowLayoutPanel2 = new FlowLayoutPanel
+			{
+				AutoSize = true,
+				WrapContents = true,
+				Dock = DockStyle.Top,
+				Margin = Padding.Empty
+			};
+			card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+			card.Controls.Add(flowLayoutPanel2, 0, row);
+			return flowLayoutPanel2;
+		}
+		static Label TextLabel(Color color, bool bold)
+		{
+			return new Label
+			{
+				ForeColor = color,
+				AutoSize = true,
+				Margin = new Padding(6, 9, 10, 5),
+				Font = new Font("Microsoft YaHei UI", bold ? 9.5f : 8.5f, bold ? FontStyle.Bold : FontStyle.Regular)
+			};
+		}
+	}
+
+	private void ShowCollection(string? id)
+	{
+		if (_openPacksButton != null && !_openPacksButton.IsDisposed)
+		{
+			CollectionView collectionView = ((id == null) ? null : CollectionDetail(id));
+			_openPacksButton.Enabled = (object)collectionView != null && !collectionView.cancelling && !collectionView.refreshing;
+			_openPacksButton.Text = (((object)collectionView != null && collectionView.opening) ? "取消开包" : "一键开启所有卡包");
+			_openPacksButton.BackColor = (((object)collectionView != null && collectionView.opening) ? DangerButtonColor : PrimaryButtonColor);
+			_refreshCollectionButton.Visible = collectionView?.enabled ?? false;
+			_refreshCollectionButton.Enabled = (object)collectionView != null && !collectionView.refreshing && !collectionView.opening;
+			_refreshCollectionButton.Text = (((object)collectionView != null && collectionView.refreshing) ? "正在刷新…" : "刷新收藏");
+			_collectionTitle.Text = collectionView?.title ?? "卡包与收藏";
+			_collectionHint.Text = collectionView?.hint ?? "请先选择账号";
+			_packStatusLabel.Text = collectionView?.packs ?? "";
+			for (int i = 0; i < _rarityLabels.Count; i++)
+			{
+				string text = collectionView?.labels.ElementAtOrDefault(i);
+				_rarityLabels[i].Text = text ?? "";
+				_rarityLabels[i].Visible = text != null;
+			}
+		}
 	}
 
 	private bool IsConcurrencyStartCurrent(string accountId)
@@ -5449,7 +6060,8 @@ public class Form1 : Form
 		{
 			try
 			{
-				await RecoverAfterControllerRestartAsync(_startupAccountId);
+				foreach (string id in _startupAccountId.Split(','))
+					await RecoverAfterControllerRestartAsync(id);
 				return;
 			}
 			catch (Exception ex4)
@@ -5582,24 +6194,31 @@ public class Form1 : Form
 
 	private async Task StartAccountAsync(LoginCredential account, bool startBot, string source, bool ignoreScheduleWindow = false)
 	{
-		if (HasPendingDeckImport(account.Id) && source != "静默导入卡组")
+		if (_packJobs.ContainsKey(account.Id) && source != "一键开启所有卡包")
 		{
-			return;
+			AppendLog("[" + GetLogAccount(account) + "] 正在开包，请先取消开包再启动。");
 		}
-		_manualScheduleResumeNotBeforeUtc.Remove(account.Id);
-		CancelAccountStart(account.Id);
-		CancelAccountRecovery(account.Id);
-		using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(_recoveryCancellation.Token);
-		_accountStarts[account.Id] = cancellation;
-		try
+		else
 		{
-			await StartAccountWithGameUpdateAsync(account, startBot, source, ignoreScheduleWindow, cancellation.Token);
-		}
-		finally
-		{
-			if (_accountStarts.TryGetValue(account.Id, out CancellationTokenSource value) && value == cancellation)
+			if (HasPendingDeckImport(account.Id) && source != "静默导入卡组")
 			{
-				_accountStarts.Remove(account.Id);
+				return;
+			}
+			_manualScheduleResumeNotBeforeUtc.Remove(account.Id);
+			CancelAccountStart(account.Id);
+			CancelAccountRecovery(account.Id);
+			using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(_recoveryCancellation.Token);
+			_accountStarts[account.Id] = cancellation;
+			try
+			{
+				await StartAccountWithGameUpdateAsync(account, startBot, source, ignoreScheduleWindow, cancellation.Token);
+			}
+			finally
+			{
+				if (_accountStarts.TryGetValue(account.Id, out CancellationTokenSource value) && value == cancellation)
+				{
+					_accountStarts.Remove(account.Id);
+				}
 			}
 		}
 	}
@@ -5758,6 +6377,10 @@ public class Form1 : Form
 					}
 				}
 			}
+			if (!startBot && source != "一键开启所有卡包")
+			{
+				ObserveClientCollectionAsync(account.Id);
+			}
 			await RefreshStatusAsync();
 		}
 	}
@@ -5775,7 +6398,10 @@ public class Form1 : Form
 		}
 		if (!(await TryAcquireClientCapacityAsync(account)))
 		{
-			QueueConcurrencyStart(account, trafficCaptureAutomationActive | stopUnauthenticatedClientOnFailure, "等待并发后启动", ignoreSchedule: false);
+			if (GoldStudioItem(account)?.State != "finalizing")
+			{
+				QueueConcurrencyStart(account, trafficCaptureAutomationActive | stopUnauthenticatedClientOnFailure, "等待并发后启动", ignoreSchedule: false);
+			}
 			return false;
 		}
 		bool result;
@@ -5946,7 +6572,11 @@ public class Form1 : Form
 		}
 		account = loginCredential;
 		string launchRoot;
-		if (string.IsNullOrWhiteSpace(account.HearthstonePath))
+		if (GetHearthstonePathOverride() is string globalRoot)
+		{
+			launchRoot = globalRoot;
+		}
+		else if (string.IsNullOrWhiteSpace(account.HearthstonePath))
 		{
 			if (!EnsureHearthstoneInstallationConfigured())
 			{
@@ -6142,6 +6772,7 @@ public class Form1 : Form
 				QueueConcurrencyStart(account, trafficCaptureAutomationActive | stopUnauthenticatedClientOnFailure, "客户端重试等待并发", ignoreSchedule: false);
 				return false;
 			}
+			VerifyBridgeFile(Path.Combine(launchRoot, "BepInEx", "plugins", UnityBridgePluginFileName));
 			_tokenReloginWarnings.TryRemove(account.Id, out var _);
 			string pipeName = GetPipeName(account.Id);
 			ProcessStartInfo startInfo = new ProcessStartInfo
@@ -6561,13 +7192,14 @@ public class Form1 : Form
 			runner.ApprenticeGraduationCheck = (CancellationToken ct) => CheckApprenticeGraduationAsync(account, graduation, ct);
 		}
 		BotRunner battlegroundsRunner = (competitiveMode ? null : new BotRunner());
-		QuestAutomationCoordinator questCoordinator = new QuestAutomationCoordinator(account.Id, settings2.UnityBridgePipeName, settings2.AutoManageQuests);
+		QuestAutomationCoordinator questCoordinator = new QuestAutomationCoordinator(account.Id, settings2.UnityBridgePipeName, settings2.AutoManageQuests, settings2.KeepFriendlyChallengeQuest);
 		BotAccountSession session2 = new BotAccountSession(account.Id, account.Account, competitiveMode ? ((object)runner) : ((object)battlegroundsRunner), questCoordinator, BuildAccountScheduleProfileKey(account, activeSchedulePeriod, settings2), flag, settings2.EnableClientDisconnectAutoRecovery, settings2.ClientDisconnectRecoveryDelaySeconds, trafficCaptureAutomationSessionId)
 		{
 			Client = ManagedClientIdentity.Capture(settings2.UnityBridgeProcessId),
 			RuntimeProfileKey = RuntimeProfileKey(settings2),
 			RunningConstructedProfile = ConstructedSettings.FromBotSettings(settings2),
-			SharedAuthentication = ((constructedStrategy as INeteaseSharedAuthenticationPreparation) ?? (battlegroundsStrategy as INeteaseSharedAuthenticationPreparation))
+			SharedAuthentication = ((constructedStrategy as INeteaseSharedAuthenticationPreparation) ?? (battlegroundsStrategy as INeteaseSharedAuthenticationPreparation)),
+			BoxConstructedStrategy = (constructedStrategy as NeteaseBoxConstructedStrategy)
 		};
 		questCoordinator.Log += (string message) =>
 		{
@@ -6645,7 +7277,7 @@ public class Form1 : Form
 			runner.FatalError += (string message) =>
 			{
 				StopWatchdog(account.Id);
-				if (!TryRecoverNeteaseBoxBindingFailure(account, session2, message, arenaMode ? "竞技场策略无法启动" : "传统策略无法启动"))
+				if (!TryRecoverMemoryFailure(account, session2, message) && !TryRecoverNeteaseBoxBindingFailure(account, session2, message, arenaMode ? "竞技场策略无法启动" : "传统策略无法启动"))
 				{
 					ShowStrategyFailureOnce(message, arenaMode ? "竞技场策略无法启动" : "传统策略无法启动");
 				}
@@ -6687,7 +7319,7 @@ public class Form1 : Form
 			battlegroundsRunner.FatalError += (string message) =>
 			{
 				StopWatchdog(account.Id);
-				if (!TryRecoverNeteaseBoxBindingFailure(account, session2, message, "战棋策略无法启动"))
+				if (!TryRecoverMemoryFailure(account, session2, message) && !TryRecoverNeteaseBoxBindingFailure(account, session2, message, "战棋策略无法启动"))
 				{
 					ShowStrategyFailureOnce(message, "战棋策略无法启动");
 				}
@@ -6731,17 +7363,6 @@ public class Form1 : Form
 			AppendLog($"[{DateTime.Now:HH:mm:ss}] {GetLogAccount(account)} 已应用当前时段方案 {activeSchedulePeriod.StartTime}-{activeSchedulePeriod.EndTime}：{GetSchedulePeriodModeLabel(activeSchedulePeriod)} / {value2}" + ((constructedMode && !string.IsNullOrWhiteSpace(settings2.ConstructedDeckName)) ? (" / " + settings2.ConstructedDeckName) : "") + "。");
 		}
 		int arenaRoundsCompleted = 0;
-		if (IsMainlandHearthstoneRegion(account.Region))
-		{
-			if (runner != null)
-			{
-				runner.AnniversaryRewardClaim = ClaimAnniversaryAsync;
-			}
-			if (battlegroundsRunner != null)
-			{
-				battlegroundsRunner.AnniversaryRewardClaim = ClaimAnniversaryAsync;
-			}
-		}
 		if (runner != null)
 		{
 			runner.MainMenuStable = (CancellationToken token) => RefreshStartupDeckCatalogAsync(account.Id, token);
@@ -6786,7 +7407,29 @@ public class Form1 : Form
 					{
 						navigatorFactory = (UnityBridgeClient unityClient) =>
 						{
-							HearthstoneArenaNavigator hearthstoneArenaNavigator = new HearthstoneArenaNavigator(unityClient, (account.ArenaUndergroundPending && (activeSchedulePeriod == null || activeSchedulePeriod.RunMode == "ArenaUnderground")) ? ArenaVariant.Underground : (ScriptRunMode.TryGetArenaVariant(settings2.RunMode, out var variant) ? variant : ArenaVariant.Normal), (settings2.UnityBridgeProcessId > 0) ? new int?(settings2.UnityBridgeProcessId) : ((int?)null), TimeSpan.FromMinutes(Math.Clamp(settings2.MatchmakingTimeoutMinutes, 1, 60)), IsMainlandHearthstoneRegion(settings2.HearthstoneRegion), null, null, !settings2.DoNotPurchaseArenaTicketsWithGold, null, account.ArenaUndergroundPending, settings2.StopAfterUndergroundArenaUnlocked, settings2.SpendAllGoldOnArenaTickets);
+							ArenaVariant arenaVariant = account.ArenaUndergroundPending && (activeSchedulePeriod == null || activeSchedulePeriod.RunMode == "ArenaUnderground")
+								? ArenaVariant.Underground
+								: ScriptRunMode.TryGetArenaVariant(settings2.RunMode, out var variant) ? variant : ArenaVariant.Normal;
+							NeteaseDirectArenaDraftSource? draftSource = null;
+							if (constructedStrategy is NeteaseDirectArenaStrategy direct)
+							{
+								draftSource = new NeteaseDirectArenaDraftSource();
+								direct.AttachDraftSource(draftSource);
+								direct.SetArenaVariant(arenaVariant);
+							}
+							else if (constructedStrategy is NeteaseNativeArenaStrategy native)
+							{
+								draftSource = new NeteaseDirectArenaDraftSource(boxNativeOrder: true);
+								native.AttachDraftSource(draftSource);
+								native.SetArenaVariant(arenaVariant);
+							}
+							HearthstoneArenaNavigator hearthstoneArenaNavigator = new HearthstoneArenaNavigator(
+								unityClient, arenaVariant, settings2.UnityBridgeProcessId > 0 ? settings2.UnityBridgeProcessId : null,
+								TimeSpan.FromMinutes(Math.Clamp(settings2.MatchmakingTimeoutMinutes, 1, 60)),
+								IsMainlandHearthstoneRegion(settings2.HearthstoneRegion), draftSource, draftSource,
+								!settings2.DoNotPurchaseArenaTicketsWithGold, null, account.ArenaUndergroundPending,
+								settings2.StopAfterUndergroundArenaUnlocked, settings2.SpendAllGoldOnArenaTickets,
+								ticketBudget: CreateArenaTicketBudget(account, settings2));
 							hearthstoneArenaNavigator.BeforeMatchStartCheck = (CancellationToken token) => EvaluateBeforeMatchStartAsync(account, settings2, null, session2, null, token);
 							hearthstoneArenaNavigator.RunLimitReached += (string reason) =>
 							{
@@ -6798,6 +7441,14 @@ public class Form1 : Form
 							hearthstoneArenaNavigator.BeforeQueuePreparationCheck = () => CheckLatestScheduleBeforeMatch(account, session2);
 							hearthstoneArenaNavigator.AutomaticModeChanged += (ArenaVariant mode, bool pending) =>
 							{
+								if (constructedStrategy is NeteaseDirectArenaStrategy directStrategy)
+								{
+									directStrategy.SetArenaVariant(mode);
+								}
+								else if (constructedStrategy is NeteaseNativeArenaStrategy nativeStrategy)
+								{
+									nativeStrategy.SetArenaVariant(mode);
+								}
 								LoginCredentialStore.SetAutomaticArenaMode(account.Id, ScriptRunMode.FromArenaVariant(mode), pending);
 								account.RunMode = ScriptRunMode.FromArenaVariant(mode);
 								account.ArenaUndergroundPending = pending;
@@ -6872,10 +7523,25 @@ public class Form1 : Form
 			}
 			catch (Exception ex6)
 			{
+				if (MemoryFailure.Is(ex6))
+				{
+					TryRecoverMemoryFailure(account, session2, nameof(OutOfMemoryException));
+				}
 				AppendLogThreadSafe($"[{DateTime.Now:HH:mm:ss}] [{GetLogAccount(account)}] 脚本异常: {ex6.Message}");
 			}
 			finally
 			{
+				if (arenaMode && constructedStrategy is IAsyncDisposable arenaStrategy)
+				{
+					try
+					{
+						await arenaStrategy.DisposeAsync();
+					}
+					catch (Exception ex)
+					{
+						AppendLogThreadSafe($"[{GetLogAccount(account)}] 竞技场策略退出清理失败：{ex.Message}");
+					}
+				}
 				await TryRestoreManualTrafficCaptureContextAsync(account.Id, session2.SessionId);
 				CompleteAccountDetailsRuntime(session2);
 				RunOnUi(() =>
@@ -6888,17 +7554,6 @@ public class Form1 : Form
 		StartWatchdog(account, settings2, session2);
 		RefreshAccountRuntimeDisplay();
 		return IsBotRunning(account.Id);
-		async Task ClaimAnniversaryAsync(Action<string> log, CancellationToken token)
-		{
-			token.ThrowIfCancellationRequested();
-			LoginCredential loginCredential = LoginCredentialStore.LoadById(account.Id);
-			if (loginCredential == null || !loginCredential.HasToken || !IsMainlandHearthstoneRegion(loginCredential.Region))
-			{
-				return;
-			}
-			using AnniversaryRewardClient rewards = new AnniversaryRewardClient();
-			await rewards.ClaimForGameAsync(new UnityBridgeClient(GetPipeName(account.Id)), account.Id, log, token);
-		}
 	}
 
 	private async Task<NewcomerEligibilityProbeResult> EnsureNewcomerTutorialEligibilityAsync(LoginCredential account, CancellationToken cancellationToken)
@@ -6924,11 +7579,12 @@ public class Form1 : Form
 		{
 			force = false
 		}, 8000, cancellationToken);
-		if (bridgeResponse2.Ok)
+		bool dismissed = bridgeResponse2.Ok && bridgeResponse2.Data.ValueKind == JsonValueKind.Object && bridgeResponse2.Data.TryGetProperty("dismissed", out var dismissedValue) && dismissedValue.ValueKind == JsonValueKind.True;
+		if (dismissed)
 		{
 			AppendLog($"[{DateTime.Now:HH:mm:ss}] [{GetLogAccount(account)}] 已先关闭国服启动页，" + "继续读取学徒通行证和新手前置任务状态。");
 		}
-		return bridgeResponse2.Ok;
+		return dismissed;
 	}
 
 	private async Task<string?> EvaluateAccountRunLimitsAsync(LoginCredential account, BotSettings runtimeSettings, string trigger, CancellationToken cancellationToken, Func<HearthstoneAccountDetailsSnapshot, CancellationToken, Task>? snapshotObserver = null)
@@ -7005,7 +7661,8 @@ public class Form1 : Form
 			GoldStudioLocalItem goldStudioLocalItem = GoldStudioItem(account);
 			bool flag = goldStudioLocalItem?.StopCondition == "Rank";
 			ConstructedFormat? constructedFormat2 = (flag ? new ConstructedFormat?((goldStudioLocalItem.Mode == "Constructed:Wild") ? ConstructedFormat.Wild : ConstructedFormat.Standard) : ((ConstructedFormat?)null));
-			string text2 = ((goldSnapshot == null) ? "等待工作室目标数据读取恢复" : MatchStartDataReadiness.GetBlockingReason(goldSnapshot, constructedFormat2, flag, !flag));
+			bool checkBoxLegend = NeteaseBoxLegendPatchPreparation.AppliesTo(runtimeSettings.ConstructedStrategyName, constructedFormat);
+			string text2 = ((goldSnapshot == null) ? "等待工作室目标数据读取恢复" : MatchStartDataReadiness.GetBlockingReason(goldSnapshot, flag ? constructedFormat2 : constructedFormat, flag | checkBoxLegend, !flag));
 			if (flag && constructedFormat != constructedFormat2)
 			{
 				text2 = "当前模式与云端目标段位模式不一致，请同步工作室设置后重试。";
@@ -7017,6 +7674,14 @@ public class Form1 : Form
 			rankControlState?.SetShouldConcedeNextMatch(value: false);
 			rankControlState?.SetDrainingToZero(value: false);
 			session.MatchStartWait.Reset();
+			if (checkBoxLegend)
+			{
+				MatchStartPreflightResult patchStop = await PrepareLegendPatchBeforeMatchAsync(account, runtimeSettings, constructedFormat, session, MatchStartDataReadiness.GetRank(goldSnapshot, constructedFormat), cancellationToken);
+				if (patchStop != null)
+				{
+					return patchStop;
+				}
+			}
 			return CheckDeferredStopBeforeMatch(account, session) ?? CheckGoldStudioBeforeMatch(account, session) ?? MatchStartPreflightResult.AllowStart;
 		}
 		MatchStartPreflightResult matchStartPreflightResult4 = CheckLatestScheduleBeforeMatch(account, session);
@@ -7057,7 +7722,7 @@ public class Form1 : Form
 		{
 			rankControlState?.SetDrainingToZero(value: false);
 			session.MatchStartWait.Reset();
-			return MatchStartPreflightResult.AllowStart;
+			return CheckDeferredStopBeforeMatch(account, session) ?? MatchStartPreflightResult.AllowStart;
 		}
 		string waitScope = $"{constructedFormat}:{requireRank}:{limitSettings.EnableStopAtGold}:{legendQuotaStrategy}:{limitSettings.StopAtConstructedRank}:{limitSettings.StopAtLegendRank}:{limitSettings.ConstructedRankControlTarget}:{limitSettings.StopAtGold}";
 		HearthstoneAccountDetailsSnapshot snapshot;
@@ -7133,10 +7798,106 @@ public class Form1 : Form
 		session.MatchStartWait.Reset();
 		if (!accountRunStopDecision.ShouldStop)
 		{
-			return CheckLatestScheduleBeforeMatch(account, session) ?? MatchStartPreflightResult.AllowStart;
+			MatchStartPreflightResult legendPatchResult = await PrepareLegendPatchBeforeMatchAsync(account, runtimeSettings, constructedFormat, session, rank, cancellationToken);
+			if (legendPatchResult != null)
+			{
+				return legendPatchResult;
+			}
+			return CheckDeferredStopBeforeMatch(account, session) ?? CheckLatestScheduleBeforeMatch(account, session) ?? MatchStartPreflightResult.AllowStart;
 		}
 		QueueAccountStopAfterPreflight(account, session, accountRunStopDecision.Reason, disarmSchedule: true);
 		return MatchStartPreflightResult.StopFor("已按运行限制停止：" + accountRunStopDecision.Reason);
+	}
+
+	private async Task<MatchStartPreflightResult?> PrepareLegendPatchBeforeMatchAsync(LoginCredential account, BotSettings settings, ConstructedFormat? format, BotAccountSession session, HearthstoneConstructedRankSnapshot rank, CancellationToken cancellationToken)
+	{
+		if (!NeteaseBoxLegendPatchPreparation.RequiresInspection(settings.ConstructedStrategyName, format, rank))
+		{
+			return null;
+		}
+		await _neteaseBoxLegendRankPatchGate.WaitAsync(cancellationToken);
+		try
+		{
+			ValidateSession();
+			string directory = await Task.Run(() => NeteaseBoxLegendRankPatch.FindInstallationDirectory(), cancellationToken);
+			NeteaseBoxLegendRankPatchState state = await Task.Run(() => NeteaseBoxLegendRankPatch.InspectInstallation(directory), cancellationToken);
+			await session.LegendPatchPreparation.PrepareAsync(state, async (CancellationToken token) =>
+			{
+				ValidateSession();
+				_neteaseBoxLegendRankPatchOperationRunning = true;
+				RunOnUi(() =>
+				{
+					neteaseBoxLegendRankPatchCheckBox.Enabled = false;
+					saveButton.Enabled = false;
+				});
+				Log("当前模式已达传说，确认盒子为支持的原版，正在自动安装传说补丁并重启盒子。");
+				token.ThrowIfCancellationRequested();
+				NeteaseBoxLegendRankPatchResult neteaseBoxLegendRankPatchResult = await NeteaseBoxLegendRankPatchCommand.RunElevatedAsync(enabled: true, directory, requireOriginal: true);
+				if (neteaseBoxLegendRankPatchResult.State != NeteaseBoxLegendRankPatchState.CompatiblePatched || (neteaseBoxLegendRankPatchResult.Changed && !neteaseBoxLegendRankPatchResult.BoxRestarted))
+				{
+					throw new InvalidOperationException(neteaseBoxLegendRankPatchResult.Message);
+				}
+				Log(neteaseBoxLegendRankPatchResult.Message);
+				RunOnUi(() =>
+				{
+					try
+					{
+						SaveSettings(LoadSettings() with
+						{
+							EnableNeteaseBoxLegendRankPatch = true
+						});
+						neteaseBoxLegendRankPatchCheckBox.Checked = true;
+					}
+					catch (Exception ex2)
+					{
+						Log("传说补丁已安装，但勾选状态保存失败：" + ex2.Message);
+					}
+				});
+			}, async (CancellationToken token) =>
+			{
+				ValidateSession();
+				Log("传说补丁已就绪，等待盒子重新绑定本账号后再开始匹配。");
+				NeteaseBoxConstructedStrategy neteaseBoxConstructedStrategy = session.BoxConstructedStrategy ?? throw new InvalidOperationException("最强AI会话已变化，已取消匹配。");
+				neteaseBoxConstructedStrategy.ResetWinRate();
+				await neteaseBoxConstructedStrategy.InitializeAsync(new ConstructedStrategyRuntimeContext(session.Client.ProcessId, settings.UnityBridgePipeName), token);
+				await NeteaseBoxTargetBinding.WaitForConfirmedHelperTargetAsync(directory, session.Client.ProcessId, token);
+				ValidateSession();
+				Log($"传说补丁已验证，盒子已重新绑定本账号 PID={session.Client.ProcessId}，继续匹配前检查。");
+			}, cancellationToken);
+			return null;
+		}
+		catch (Exception ex) when (!(ex is OperationCanceledException))
+		{
+			string text = "最强AI传说补丁准备失败：" + ex.Message;
+			Log(text);
+			QueueAccountStopAfterPreflight(account, session, text, disarmSchedule: true, stopClient: false);
+			return MatchStartPreflightResult.StopFor(text);
+		}
+		finally
+		{
+			if (_neteaseBoxLegendRankPatchOperationRunning)
+			{
+				_neteaseBoxLegendRankPatchOperationRunning = false;
+				RunOnUi(() =>
+				{
+					neteaseBoxLegendRankPatchCheckBox.Enabled = CanUseStandardLadderRankPatch;
+					saveButton.Enabled = true;
+				});
+			}
+			_neteaseBoxLegendRankPatchGate.Release();
+		}
+		void Log(string message)
+		{
+			AppendLogThreadSafe($"[{DateTime.Now:HH:mm:ss}] [{GetLogAccount(account)}] {message}");
+		}
+		void ValidateSession()
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+			if (!session.Client.IsRunning() || !TryGetBotSession(account.Id, out BotAccountSession session2) || session2 != session)
+			{
+				throw new OperationCanceledException("账号会话已变化，已取消传说补丁准备。", cancellationToken);
+			}
+		}
 	}
 
 	private static bool IsLegendQuotaStrategy(string? strategyName)
@@ -7246,10 +8007,7 @@ public class Form1 : Form
 		GoldStudioLocalItem goldStudioLocalItem = GoldStudioItem(account);
 		if (goldStudioLocalItem != null && goldStudioLocalItem.State == "finalizing")
 		{
-			if (TryGetBotSession(account.Id, out BotAccountSession session))
-			{
-				QueueAccountStopAfterPreflight(account, session, reason, disarmSchedule: false, stopClient: false);
-			}
+			AppendLogThreadSafe($"[{DateTime.Now:HH:mm:ss}] [{GetLogAccount(account)}] {reason}");
 			RunOnUi(() =>
 			{
 				SetAccountRowStatus(account.Id, "等待最终数据同步");
@@ -7759,7 +8517,7 @@ public class Form1 : Form
 		_loadingSettingsIntoUi = true;
 		try
 		{
-			BotSettings botSettings = settingsOverride ?? LoadSettings();
+			BotSettings botSettings = (_collectionSettings = settingsOverride ?? LoadSettings());
 			LoadConcurrencySettings(botSettings);
 			IReadOnlyList<LoginCredential> readOnlyList = LoginCredentialStore.LoadAll();
 			RefreshRuntimeSettingsAccountOptions(readOnlyList);
@@ -7788,6 +8546,9 @@ public class Form1 : Form
 				}
 			}
 			_hearthstoneRoot = ResolveHearthstoneRoot(botSettings.HearthstoneRoot);
+			_globalHearthstonePath.Text = botSettings.GlobalHearthstonePath;
+			_globalHearthstonePathEnabled.Checked = botSettings.UseGlobalHearthstonePath;
+			runtimeJourneyCheckBox.Checked = botSettings.AutoContinueJourney;
 			runModeComboBox.SelectedItem = (IsConstructedMode(botSettings) ? "传统对战" : "酒馆战棋");
 			channelTextBox.Text = botSettings.ChannelPrefix;
 			writeActionsCheckBox.Checked = botSettings.WriteActions;
@@ -7871,6 +8632,7 @@ public class Form1 : Form
 			doNotPurchaseArenaTicketsWithGoldCheckBox.Checked = botSettings.DoNotPurchaseArenaTicketsWithGold;
 			stopAfterUndergroundArenaUnlockedCheckBox.Checked = botSettings.StopAfterUndergroundArenaUnlocked;
 			spendAllGoldOnArenaTicketsCheckBox.Checked = botSettings.SpendAllGoldOnArenaTickets;
+			LoadArenaTicketBudgetSettings(botSettings);
 			ApplyArenaAi2WinRateSettings(botSettings);
 			neteaseBoxBattlegroundsAutoRecoveryCheckBox.Checked = botSettings.EnableNeteaseBoxBattlegroundsAutoRecovery;
 			neteaseBoxConstructedAutoRecoveryCheckBox.Checked = botSettings.EnableNeteaseBoxConstructedAutoRecovery;
@@ -8211,6 +8973,20 @@ public class Form1 : Form
 		});
 	}
 
+	private bool TryRecoverMemoryFailure(LoginCredential account, BotAccountSession session, string message)
+	{
+		if (!MemoryFailure.Is(message))
+		{
+			return false;
+		}
+		if (!session.Cancellation.IsCancellationRequested && !_shutdownCloseInProgress && !IsDisposed && !Disposing)
+		{
+			AppendLogThreadSafe("[" + GetLogAccount(account) + "] 检测到内存不足，正在重启本账号客户端并恢复脚本。");
+			_ = CompleteImmediateClientRecoveryAsync(account.Id, session, "System.OutOfMemoryException：内存不足");
+		}
+		return true;
+	}
+
 	private bool TryRecoverNeteaseBoxBindingFailure(LoginCredential account, BotAccountSession session, string message, string failureTitle)
 	{
 		if (!message.Contains("未绑定当前账号炉石", StringComparison.Ordinal) && !message.Contains("不是最近启动的炉石", StringComparison.Ordinal))
@@ -8313,6 +9089,7 @@ public class Form1 : Form
 	{
 		BotSettings settings2 = BotSettingsPolicy.ApplyRequiredDefaults(WithScheduleArmedAccountIds(settings));
 		settings2 = PreserveSavedPowerSettingsIfIncomplete(settings2);
+		settings2 = (_collectionSettings = PreserveSavedLaunchPathIfIncomplete(settings2));
 		ConfigurePowerSettings(settings2);
 		string text = JsonSerializer.Serialize(settings2, SettingsJsonOptions);
 		long version;
@@ -8450,11 +9227,15 @@ public class Form1 : Form
 		BotSettings botSettings = LoadSettings() with
 		{
 			HearthstoneRoot = _hearthstoneRoot,
+			UseGlobalHearthstonePath = _globalHearthstonePathEnabled.Checked,
+			GlobalHearthstonePath = _globalHearthstonePath.Text.Trim(),
 			ArrangeConcurrentHearthstoneWindows = studioWindowLayoutCheckBox.Checked,
 			EnableAutoRunOnManualScriptStart = autoRunOnManualScriptStartCheckBox.Checked,
 			CloseToTray = _closeToTrayCheckBox.Checked,
 			EnableDailyRestart = _dailyRestartCheckBox.Checked,
 			DailyRestartTime = _dailyRestartTime.Text.Trim(),
+			EnableWeeklyRestart = _weeklyRestartCheckBox.Checked,
+			WeeklyRestartDay = (DayOfWeek)((_weeklyRestartDay.SelectedIndex + 1) % 7),
 			EnableDailyShutdown = _dailyShutdownCheckBox.Checked,
 			DailyShutdownTime = _dailyShutdownTime.Text.Trim(),
 			UsePreferredLoanerDeck = preferredLoanerDeckCheckBox.Checked,
@@ -8482,6 +9263,7 @@ public class Form1 : Form
 			NewcomerTutorialEnabled = newcomerTutorialCheckBox.Checked,
 			AutoManageQuests = autoManageQuestsCheckBox.Checked,
 			AutoClaimAchievements = autoClaimAchievementsCheckBox.Checked,
+			AutoContinueJourney = runtimeJourneyCheckBox.Checked,
 			EnableProcessUserUiExecution = processUserUiExecutionCheckBox.Checked,
 			EnableHumanizedVisuals = humanizedVisualsCheckBox.Checked,
 			StartWithWindows = startWithWindowsCheckBox.Checked,
@@ -8523,7 +9305,7 @@ public class Form1 : Form
 			AccountGridColumnOrder = _accountGridColumnOrder,
 			RunStartTime = startTimePicker.Value.ToString("HH:mm:ss"),
 			RunEndTime = endTimePicker.Value.ToString("HH:mm:ss"),
-			EnableWatchdog = false,
+			EnableWatchdog = true,
 			WatchdogHeartbeatTimeoutSeconds = new BotSettings().WatchdogHeartbeatTimeoutSeconds,
 			WatchdogRepeatedLoopLimit = new BotSettings().WatchdogRepeatedLoopLimit
 		};
@@ -8570,6 +9352,7 @@ public class Form1 : Form
 			DoNotPurchaseArenaTicketsWithGold = doNotPurchaseArenaTicketsWithGoldCheckBox.Checked,
 			StopAfterUndergroundArenaUnlocked = stopAfterUndergroundArenaUnlockedCheckBox.Checked,
 			SpendAllGoldOnArenaTickets = spendAllGoldOnArenaTicketsCheckBox.Checked,
+			ArenaTicketGoldBudget = (TryReadArenaTicketGoldBudget(out var arenaTicketGoldBudget) ? arenaTicketGoldBudget : AccountModeRuntimeSettingsResolver.Resolve(botSettings, _runtimeSettingsEditingAccountId).ArenaTicketGoldBudget),
 			EnableArenaAi2LowWinRateAutoConcede = arenaAi2LowWinRateCheckBox.Checked,
 			ArenaAi2LowWinRateConcedeThresholdPercent = (int)arenaAi2LowWinRateThresholdNumeric.Value
 		};
@@ -8578,7 +9361,7 @@ public class Form1 : Form
 			AccountModeSettings = AccountModeRuntimeSettingsResolver.SetAccount(botSettings.AccountModeSettings, _runtimeSettingsEditingAccountId, AccountModeRuntimeSettings.FromBotSettings(visibleModeSettings, botSettings.AccountModeSettings.GetValueOrDefault(_runtimeSettingsEditingAccountId)))
 		} : visibleModeSettings with
 		{
-			AccountModeSettings = (overwriteAllAccountSettings ? botSettings.AccountModeSettings.Where((KeyValuePair<string, AccountModeRuntimeSettings> pair) => pair.Value.AutoClaimRewardTrack.HasValue || pair.Value.AutoClaimAchievements.HasValue).ToDictionary((KeyValuePair<string, AccountModeRuntimeSettings> pair) => pair.Key, (KeyValuePair<string, AccountModeRuntimeSettings> pair) => AccountModeRuntimeSettings.FromBotSettings(visibleModeSettings, pair.Value), StringComparer.Ordinal) : AccountModeRuntimeSettingsResolver.Normalize(botSettings.AccountModeSettings))
+			AccountModeSettings = (overwriteAllAccountSettings ? botSettings.AccountModeSettings.Where((KeyValuePair<string, AccountModeRuntimeSettings> pair) => pair.Value.AutoClaimRewardTrack.HasValue || pair.Value.AutoClaimAchievements.HasValue || pair.Value.KeepFriendlyChallengeQuest.HasValue || pair.Value.TrackExpansionCollection.HasValue).ToDictionary((KeyValuePair<string, AccountModeRuntimeSettings> pair) => pair.Key, (KeyValuePair<string, AccountModeRuntimeSettings> pair) => AccountModeRuntimeSettings.FromBotSettings(visibleModeSettings, pair.Value), StringComparer.Ordinal) : AccountModeRuntimeSettingsResolver.Normalize(botSettings.AccountModeSettings))
 		});
 		return BotSettingsPolicy.ApplyRequiredDefaults(botSettings);
 	}
@@ -8691,7 +9474,7 @@ public class Form1 : Form
 		return ConstructedDeckSelectionText.ParseIndex(value);
 	}
 
-	private static string FormatBattlegroundsStrategyLabel(string? strategyName)
+	internal static string FormatBattlegroundsStrategyLabel(string? strategyName)
 	{
 		if (BattlegroundsDuosStrategyCatalog.IsDuos(strategyName))
 		{
@@ -8712,7 +9495,7 @@ public class Form1 : Form
 		return "内置酒馆";
 	}
 
-	private static string ParseBattlegroundsStrategyName(string? value)
+	internal static string ParseBattlegroundsStrategyName(string? value)
 	{
 		if (BattlegroundsDuosStrategyCatalog.IsDuos(value))
 		{
@@ -8734,7 +9517,7 @@ public class Form1 : Form
 		return "BuiltInHeuristic";
 	}
 
-	private static string FormatConstructedStrategyLabel(string? strategyName)
+	internal static string FormatConstructedStrategyLabel(string? strategyName)
 	{
 		string text = strategyName?.Trim();
 		if (string.Equals(text, "NeteaseNativeConstructed", StringComparison.OrdinalIgnoreCase) || string.Equals(text, "最强AI3.0", StringComparison.OrdinalIgnoreCase))
@@ -8756,7 +9539,7 @@ public class Form1 : Form
 		return "传统基础";
 	}
 
-	private static string ParseConstructedStrategyName(string? value)
+	internal static string ParseConstructedStrategyName(string? value)
 	{
 		string text = value?.Trim();
 		if (string.Equals(text, "NeteaseNativeConstructed", StringComparison.OrdinalIgnoreCase) || string.Equals(text, "最强AI3.0", StringComparison.OrdinalIgnoreCase))
@@ -8831,6 +9614,7 @@ public class Form1 : Form
 			{
 				token.ThrowIfCancellationRequested();
 				await PrepareLoanerDeckAtStableMainMenuAsync(accountId, token);
+				await RefreshExpansionAsync(accountId, manual: false, token);
 				DataGridViewRow dataGridViewRow = accountGridView.Rows.Cast<DataGridViewRow>().FirstOrDefault((DataGridViewRow r) => r.Cells["Id"].Value?.ToString() == accountId);
 				if (dataGridViewRow != null)
 				{
@@ -9434,6 +10218,8 @@ public class Form1 : Form
 		{
 			BotSettings settings = ReadSettingsFromUi(string.IsNullOrWhiteSpace(_runtimeSettingsEditingAccountId));
 			DailyPowerSchedule.Validate(settings);
+			ValidateGlobalHearthstonePath(settings);
+			ValidateArenaTicketGoldBudget();
 			if (!TryConfigureTrafficCaptureStore(settings, out string error))
 			{
 				throw new InvalidOperationException("请求包 SQLite 数据库无法初始化：" + error);
@@ -9455,7 +10241,7 @@ public class Form1 : Form
 		{
 			try
 			{
-				if (!EnsureHearthstoneInstallationConfigured())
+				if (GetHearthstonePathOverride() == null && !EnsureHearthstoneInstallationConfigured())
 				{
 					return;
 				}
@@ -9471,7 +10257,7 @@ public class Form1 : Form
 
 	private Task<bool> InstallPluginAsync(CancellationToken cancellationToken)
 	{
-		return InstallPluginAsync(_hearthstoneRoot, cancellationToken);
+		return InstallPluginAsync(GetHearthstonePathOverride() ?? _hearthstoneRoot, cancellationToken);
 	}
 
 	private void ShrinkHearthstoneWindowCheckBox_Click(object? sender, EventArgs e)
@@ -9562,6 +10348,7 @@ public class Form1 : Form
 		}
 		bool enabled = neteaseBoxLegendRankPatchCheckBox.Checked;
 		_neteaseBoxLegendRankPatchOperationRunning = true;
+		await _neteaseBoxLegendRankPatchGate.WaitAsync();
 		neteaseBoxLegendRankPatchCheckBox.Enabled = false;
 		saveButton.Enabled = false;
 		AppendLog($"[{DateTime.Now:HH:mm:ss}] 正在{(enabled ? "安装" : "还原")}最强AI传说排名补丁；" + "将关闭并重新启动炉石传说盒子。");
@@ -9586,6 +10373,7 @@ public class Form1 : Form
 			neteaseBoxLegendRankPatchCheckBox.Enabled = true;
 			saveButton.Enabled = true;
 			_neteaseBoxLegendRankPatchOperationRunning = false;
+			_neteaseBoxLegendRankPatchGate.Release();
 			return;
 		}
 		try
@@ -9610,6 +10398,7 @@ public class Form1 : Form
 			neteaseBoxLegendRankPatchCheckBox.Enabled = true;
 			saveButton.Enabled = true;
 			_neteaseBoxLegendRankPatchOperationRunning = false;
+			_neteaseBoxLegendRankPatchGate.Release();
 		}
 	}
 
@@ -9908,16 +10697,20 @@ public class Form1 : Form
 		}
 		hearthstoneRoot = NormalizeHearthstoneRoot(hearthstoneRoot);
 		string pluginDirectory = Path.Combine(hearthstoneRoot, "BepInEx", "plugins");
-		string pluginTargetPath = Path.Combine(pluginDirectory, "hdt.dll");
+		string pluginTargetPath = Path.Combine(pluginDirectory, UnityBridgePluginFileName);
+		EnsureBridgeTargetAvailable(pluginTargetPath);
 		string[] legacyPluginPaths = FindLegacyUnityBridgePluginPaths(pluginDirectory);
 		string source = ResolveBridgeSourcePath();
 		BepInExInstallPlan runtimePlan = BepInExRuntimeInstaller.CreateInstallPlan(hearthstoneRoot);
 		BotSettings botSettings = LoadSettings();
 		BepInExMultiClientLoggingPlan multiClientLoggingPlan = BepInExMultiClientLoggingPolicy.CreatePlan(hearthstoneRoot, botSettings.DisableBepInExSharedDiskLogging);
-		bool pluginNeedsUpdate = !File.Exists(pluginTargetPath) || (!FilesHaveSameContent(source, pluginTargetPath) && !FilesHaveSameVersion(source, pluginTargetPath)) || legacyPluginPaths.Length != 0;
+		bool pluginExists = File.Exists(pluginTargetPath);
+		bool pluginContentDiffers = pluginExists && !FilesHaveSameContent(source, pluginTargetPath);
+		bool pluginNeedsUpdate = !pluginExists || pluginContentDiffers || legacyPluginPaths.Length != 0;
 		bool flag = runtimePlan.RequiresInstall | pluginNeedsUpdate;
 		if (!runtimePlan.RequiresInstall && !multiClientLoggingPlan.RequiresUpdate && !pluginNeedsUpdate)
 		{
+			LogRetiredNativeCleanup(hearthstoneRoot);
 			return false;
 		}
 		HearthstoneProcessInfo[] array = (from hearthstoneProcessInfo2 in HearthstoneProcessProbe.FindRunningClients()
@@ -9972,8 +10765,34 @@ public class Form1 : Form
 			await BepInExMultiClientLoggingPolicy.ApplyAsync(multiClientLoggingPlan, cancellationToken);
 			AppendLog(multiClientLoggingPlan.SharedDiskLoggingEnabled ? ($"[{DateTime.Now:HH:mm:ss}] 已恢复 BepInEx 共享磁盘日志；" + "未启用破限功能，新启动客户端只使用 LogOutput.log，不再创建 UnityBridge 进程独立日志，并重新使用最多五个共享日志槽。") : ($"[{DateTime.Now:HH:mm:ss}] 已关闭 BepInEx 共享磁盘日志；" + "破限功能已启用，新启动客户端将使用各自独立的异步 UnityBridge 日志。"));
 		}
-		string[] array4 = legacyPluginPaths;
-		foreach (string legacyPluginPath in array4)
+		if (pluginNeedsUpdate)
+		{
+			Directory.CreateDirectory(pluginDirectory);
+			IOException lastException = null;
+			for (int num2 = 0; num2 < 10; num2++)
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+				try
+				{
+					EnsureBridgeTargetAvailable(pluginTargetPath);
+					File.Copy(source, pluginTargetPath, overwrite: true);
+					VerifyBridgeFile(pluginTargetPath);
+					lastException = null;
+				}
+				catch (IOException ex4)
+				{
+					lastException = ex4;
+					await Task.Delay(300, cancellationToken);
+					continue;
+				}
+				break;
+			}
+			if (lastException != null)
+			{
+				throw new IOException("UnityBridge 插件自动更新失败，请检查炉石客户端目录权限后重试。", lastException);
+			}
+		}
+		foreach (string legacyPluginPath in FindLegacyUnityBridgePluginPaths(pluginDirectory))
 		{
 			Exception lastLegacyDeleteException = null;
 			for (int attempt = 0; attempt < 10; attempt++)
@@ -9996,48 +10815,114 @@ public class Form1 : Form
 			{
 				throw new IOException("旧 UnityBridge 插件文件清理失败，请检查炉石客户端目录权限后重试。", lastLegacyDeleteException);
 			}
-			AppendLog($"[{DateTime.Now:HH:mm:ss}] 已删除旧插件 {Path.GetFileName(legacyPluginPath)}，迁移到 {"hdt.dll"}。");
+			AppendLog($"[{DateTime.Now:HH:mm:ss}] 已删除旧插件 {Path.GetFileName(legacyPluginPath)}，迁移到 {UnityBridgePluginFileName}。");
 		}
-		if (pluginNeedsUpdate)
-		{
-			Directory.CreateDirectory(pluginDirectory);
-			IOException lastException = null;
-			for (int num2 = 0; num2 < 10; num2++)
-			{
-				cancellationToken.ThrowIfCancellationRequested();
-				try
-				{
-					File.Copy(source, pluginTargetPath, overwrite: true);
-					lastException = null;
-				}
-				catch (IOException ex4)
-				{
-					lastException = ex4;
-					await Task.Delay(300, cancellationToken);
-					continue;
-				}
-				break;
-			}
-			if (lastException != null)
-			{
-				throw new IOException("UnityBridge 插件自动更新失败，请检查炉石客户端目录权限后重试。", lastException);
-			}
-		}
+		LogRetiredNativeCleanup(hearthstoneRoot);
 		return true;
+	}
+
+	private static void EnsureBridgeTargetAvailable(string path)
+	{
+		ScriptRepairFiles.EnsureNoRedirectedAncestors(path);
+		if (new FileInfo(path).LinkTarget != null || (File.Exists(path) && FileVersionInfo.GetVersionInfo(path).ProductName != "overlay_bridge"))
+		{
+			throw new InvalidOperationException("插件目录已有其他来源的 overlay_bridge.dll，已保留原文件并停止安装。请确认文件来源，或使用“一键修复脚本”恢复后再启动。");
+		}
+	}
+
+	private static void VerifyBridgeFile(string path)
+	{
+		string source = ResolveBridgeSourcePath();
+		ScriptRepairFiles.EnsureNoRedirectedAncestors(path);
+		if (!File.Exists(path) || !FilesHaveSameContent(source, path))
+		{
+			throw new InvalidDataException("插件文件与当前安装包不符，请关闭客户端后使用“一键修复脚本”或重新解压安装包恢复。");
+		}
 	}
 
 	private static string[] FindLegacyUnityBridgePluginPaths(string pluginDirectory)
 	{
+		ScriptRepairFiles.EnsureNoRedirectedAncestors(pluginDirectory);
 		if (!Directory.Exists(pluginDirectory))
 		{
 			return Array.Empty<string>();
 		}
-		return Directory.EnumerateFiles(pluginDirectory, "*.dll", SearchOption.TopDirectoryOnly).Where((string path) =>
+		return Directory.EnumerateFiles(pluginDirectory, "*.dll").Where(IsKnownLegacyUnityBridgeDll)
+			.OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
+	}
+
+	internal static bool IsKnownLegacyUnityBridgeDll(string path)
+	{
+		const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
+		string fileName = Path.GetFileName(path);
+		if (!File.Exists(path) || fileName.Equals(UnityBridgePluginFileName, comparison) || !fileName.EndsWith(".dll", comparison))
 		{
-			string fileName = Path.GetFileName(path);
-			return fileName.Equals("hsmm.dll", StringComparison.OrdinalIgnoreCase) || fileName.Equals("hsd.dll", StringComparison.OrdinalIgnoreCase) || fileName.Equals("hsdk.dll", StringComparison.OrdinalIgnoreCase) || fileName.Equals("HsAuto.UnityBridge.dll", StringComparison.OrdinalIgnoreCase) || fileName.StartsWith("HsAuto.UnityBridge.", StringComparison.OrdinalIgnoreCase);
-		}).OrderBy((string path) => path, StringComparer.OrdinalIgnoreCase)
-			.ToArray();
+			return false;
+		}
+		string stem = Path.GetFileNameWithoutExtension(path);
+		bool historic = stem.Equals("hsd", comparison) || stem.Equals("hsdk", comparison) || stem.Equals("hsmm", comparison);
+		bool namedBridge = fileName.StartsWith("HsAuto.UnityBridge.", comparison);
+		bool legacyProduct = stem.Equals("hdt", comparison) || stem.Equals("HSA", comparison);
+		if (!historic && !namedBridge && !legacyProduct && !stem.Equals("heart_overlay1", comparison) && !stem.Equals("firestone", comparison))
+		{
+			return false;
+		}
+		try
+		{
+			FileInfo file = new FileInfo(path);
+			if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || file.LinkTarget != null)
+			{
+				return false;
+			}
+			string assembly = AssemblyName.GetAssemblyName(path).Name;
+			bool assemblyMatches = stem.Equals(assembly, comparison)
+				|| (namedBridge && "HsAuto.UnityBridge".Equals(assembly, comparison))
+				|| (historic && ("hdt".Equals(assembly, comparison) || "HSA".Equals(assembly, comparison)));
+			if (!assemblyMatches)
+			{
+				return false;
+			}
+			if (historic || namedBridge)
+			{
+				return true;
+			}
+			FileVersionInfo version = FileVersionInfo.GetVersionInfo(path);
+			return "HsAuto Unity Bridge".Equals(version.ProductName, comparison)
+				|| "overlay_bridge".Equals(version.ProductName, comparison)
+				|| "HsAuto".Equals(version.CompanyName, comparison)
+				|| (legacyProduct && stem.Equals(version.ProductName, comparison));
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException)
+		{
+			return false;
+		}
+	}
+
+	private void LogRetiredNativeCleanup(string hearthstoneRoot)
+	{
+		try
+		{
+			foreach (string warning in BepInExRuntimeInstaller.CleanupRetiredNativeComponents(hearthstoneRoot))
+			{
+				AppendLog($"[{DateTime.Now:HH:mm:ss}] {warning}");
+			}
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+		{
+			AppendLog($"[{DateTime.Now:HH:mm:ss}] 旧运行组件暂未清理，继续启动：{ex.Message}");
+		}
+		try
+		{
+			LegacyRuntimeCleanupResult legacyRuntimeCleanupResult = LegacyRuntimeDirectoryCleanup.Cleanup(hearthstoneRoot);
+			if (legacyRuntimeCleanupResult.DeletedDirectories > 0 || legacyRuntimeCleanupResult.FailedDirectories > 0)
+			{
+				AppendLog($"[{DateTime.Now:HH:mm:ss}] 旧运行残留目录：已清理 {legacyRuntimeCleanupResult.DeletedDirectories}，保留待确认 {legacyRuntimeCleanupResult.SkippedDirectories}，暂未完成 {legacyRuntimeCleanupResult.FailedDirectories}。失败项下次启动重试。");
+			}
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+		{
+			AppendLog($"[{DateTime.Now:HH:mm:ss}] 旧运行残留目录暂未清理，继续启动：{ex.Message}");
+		}
 	}
 
 	private async Task EnsureLatestPluginBeforeClientLaunchAsync(string hearthstoneRoot, CancellationToken cancellationToken)
@@ -10112,7 +10997,8 @@ public class Form1 : Form
 				_connectedClientAccountIds.Remove(account.Id);
 			}
 		}
-		bool pluginExists = !string.IsNullOrWhiteSpace(_hearthstoneRoot) && File.Exists(PluginTargetPath);
+		string pluginRoot = GetHearthstonePathOverride() ?? _hearthstoneRoot;
+		bool pluginExists = !string.IsNullOrWhiteSpace(pluginRoot) && File.Exists(PluginTargetPath);
 		string installedPluginVersion = (pluginExists ? GetInstalledPluginVersion(PluginTargetPath) : "");
 		string concurrencyTip = BuildConcurrencyTip(processes.Count);
 		RunOnUi(() =>
@@ -10419,6 +11305,14 @@ public class Form1 : Form
 		IReadOnlyList<LoginCredential> readOnlyList = LoginCredentialStore.LoadAll();
 		HashSet<string> validIds = readOnlyList.Select((LoginCredential item) => item.Id).ToHashSet(StringComparer.Ordinal);
 		_connectedClientAccountIds.RemoveWhere((string id) => !validIds.Contains(id));
+		foreach (string staleId in _packMessages.Keys.Concat(_collectionMessages.Keys).Concat(_collectionAttempts.Keys).Concat(_collectionSuccess.Keys)
+			.Distinct(StringComparer.Ordinal).Where(id => !validIds.Contains(id) && !_packJobs.ContainsKey(id) && !_collectionReads.Contains(id)).ToArray())
+		{
+			_packMessages.Remove(staleId);
+			_collectionMessages.Remove(staleId);
+			_collectionAttempts.Remove(staleId);
+			_collectionSuccess.Remove(staleId);
+		}
 		foreach (LoginCredential account in readOnlyList)
 		{
 			bool knownRunning = IsManagedProcessRunning(account.Id);
@@ -10448,6 +11342,10 @@ public class Form1 : Form
 			}
 			if (NotifyAccountDetailsClientConnected(account.Id, bridge.ProcessId))
 			{
+				if (!_accountStarts.ContainsKey(account.Id))
+				{
+					ObserveClientCollectionAsync(account.Id);
+				}
 				await RefreshAccountDetailsAsync(account, force: false);
 			}
 		}
@@ -10624,7 +11522,7 @@ public class Form1 : Form
 				object value2;
 				if (BattlegroundsDuosStrategyCatalog.IsDuos(account.StrategyName))
 				{
-					value2 = "内置双人";
+					value2 = BattlegroundsDuosStrategyCatalog.Normalize(account.StrategyName) == BattlegroundsDuosStrategyCatalog.Native ? "超强AI3.0" : "内置酒馆";
 				}
 				else
 				{
@@ -11973,9 +12871,9 @@ public class Form1 : Form
 
 	private void ViewTokensButton_Click(object? sender, EventArgs e)
 	{
-		string[] value = (from account in LoginCredentialStore.LoadAll()
+		TokenAccountConfigLine[] accounts = (from account in LoginCredentialStore.LoadAll()
 			where account.HasToken
-			select TokenAccountConfigLineCodec.FormatComplete(new TokenAccountConfigLine
+			select new TokenAccountConfigLine
 			{
 				Account = account.Account,
 				Token = account.Token,
@@ -12000,8 +12898,9 @@ public class Form1 : Form
 				ConstructedAutoQueue = account.ConstructedAutoQueue,
 				ConstructedDryRun = account.ConstructedDryRun,
 				SchedulePeriods = account.SchedulePeriods
-			})).ToArray();
-		ShowTokenListDialog(string.Join(Environment.NewLine, value));
+			}).ToArray();
+		using Form dialog = CreateAccountExportDialog(accounts);
+		ShowBaiDialog(dialog);
 	}
 
 	private void PaintAccountRanksCell(DataGridViewCellPaintingEventArgs e)
@@ -12098,6 +12997,7 @@ public class Form1 : Form
 			LoadOpponentEmoteSettings(settings);
 			runtimeRewardTrackCheckBox.Checked = settings.AutoClaimRewardTrack;
 			runtimeAchievementsCheckBox.Checked = settings.AutoClaimAchievements;
+			UpdateCollectionSettingsControls(settings);
 			constructedAutoConcedeCheckBox.Checked = settings.ConstructedAutoConcede;
 			constructedWinThenConcedeCheckBox.Checked = settings.ConstructedWinThenConcede;
 			constructedWinsBeforeConcedeNumeric.Value = Math.Clamp(settings.ConstructedWinsBeforeConcede, (int)constructedWinsBeforeConcedeNumeric.Minimum, (int)constructedWinsBeforeConcedeNumeric.Maximum);
@@ -12146,6 +13046,7 @@ public class Form1 : Form
 			doNotPurchaseArenaTicketsWithGoldCheckBox.Checked = settings.DoNotPurchaseArenaTicketsWithGold;
 			stopAfterUndergroundArenaUnlockedCheckBox.Checked = settings.StopAfterUndergroundArenaUnlocked;
 			spendAllGoldOnArenaTicketsCheckBox.Checked = settings.SpendAllGoldOnArenaTickets;
+			LoadArenaTicketBudgetSettings(settings);
 			ApplyArenaAi2WinRateSettings(settings);
 		}
 		finally
@@ -12399,7 +13300,7 @@ public class Form1 : Form
 
 	private string? ShowTokenBatchImportDialog()
 	{
-		Form dialog = CreateTokenTextDialog("批量导入 Token", "可粘贴桌面导出的完整 JSON，恢复账号配置、资源和段位；运行及设备状态按本机刷新。也支持原有每行一个账号的 Token 文本格式。", "", readOnly: false, "确认导入", out TextBox textBox, out Button actionButton);
+		Form dialog = CreateTokenTextDialog("导入账号", "粘贴简洁版或完整版账号文本，每行一个账号。也可粘贴完整 JSON 备份，恢复账号配置、资源和段位。", "", readOnly: false, "确认导入", out TextBox textBox, out Button actionButton);
 		try
 		{
 			string result = null;
@@ -12428,11 +13329,24 @@ public class Form1 : Form
 		}
 	}
 
-	private void ShowTokenListDialog(string text)
+	private Form CreateAccountExportDialog(TokenAccountConfigLine[] accounts)
 	{
-		TextBox textBox;
-		Button actionButton;
-		using Form dialog = CreateTokenTextDialog("查看账号 Token", "每行包含全部账号列配置（备注、到期时间、策略、卡组、多时段及路径），按字段名导入，不受列顺序影响；不包含只读统计和运行状态。请妥善保管 Token。", text, readOnly: true, "复制全部", out textBox, out actionButton);
+		Form form = CreateTokenTextDialog("导出账号", "", "", readOnly: true, "复制全部", out TextBox textBox, out Button actionButton);
+		Label description = (Label)form.Controls.Find("AccountTextHint", searchAllChildren: true).Single();
+		Button toggle = CreateButton("切换到完整版", SecondaryButtonColor);
+		toggle.Name = "AccountExportFormat";
+		toggle.Dock = DockStyle.None;
+		toggle.Size = new Size(136, 36);
+		actionButton.Parent.Controls.Add(toggle);
+		bool full = false;
+		Button button = toggle;
+		bool enabled = (actionButton.Enabled = accounts.Length != 0);
+		button.Enabled = enabled;
+		toggle.Click += (object? _, EventArgs _) =>
+		{
+			Render(full = !full);
+		};
+		Render(complete: false);
 		actionButton.Click += (object? _, EventArgs _) =>
 		{
 			if (!string.IsNullOrEmpty(textBox.Text))
@@ -12440,7 +13354,19 @@ public class Form1 : Form
 				Clipboard.SetText(textBox.Text);
 			}
 		};
-		ShowBaiDialog(dialog);
+		form.FormClosed += (object? _, FormClosedEventArgs _) =>
+		{
+			textBox.Clear();
+		};
+		return form;
+		void Render(bool complete)
+		{
+			description.Text = ((accounts.Length == 0) ? "暂无可导出的账号。请先登录游戏账号或导入有效的 Token。" : ((complete ? "完整版包含区服、备注、到期时间、策略、卡组、多时段和路径等配置。" : "简洁版每行仅含账号和 Token，以空格分隔。需要保留配置时请切换到完整版。") + "请妥善保管，勿发给他人。"));
+			toggle.Text = (complete ? "切换到简洁版" : "切换到完整版");
+			textBox.Text = string.Join(Environment.NewLine, accounts.Select((TokenAccountConfigLine a) => (!complete) ? TokenAccountConfigLineCodec.FormatSimple(a) : TokenAccountConfigLineCodec.FormatComplete(a)));
+			textBox.Select(0, 0);
+			textBox.ScrollToCaret();
+		}
 	}
 
 	private Form CreateTokenTextDialog(string title, string description, string text, bool readOnly, string actionText, out TextBox textBox, out Button actionButton)
@@ -12450,7 +13376,9 @@ public class Form1 : Form
 			Text = title,
 			Icon = AppVisuals.CreateApplicationIcon(),
 			StartPosition = FormStartPosition.CenterParent,
-			MinimumSize = new Size(720, 440),
+			AutoScaleDimensions = new SizeF(96f, 96f),
+			AutoScaleMode = AutoScaleMode.Dpi,
+			MinimumSize = new Size(460, 280),
 			ClientSize = new Size(780, 500),
 			BackColor = AppBackColor,
 			ForeColor = PrimaryTextColor,
@@ -12464,12 +13392,15 @@ public class Form1 : Form
 			ColumnCount = 1,
 			RowCount = 3
 		};
-		tableLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 44f));
+		tableLayoutPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 		tableLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-		tableLayoutPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 48f));
+		tableLayoutPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 		dialog.Controls.Add(tableLayoutPanel);
 		tableLayoutPanel.Controls.Add(new Label
 		{
+			Name = "AccountTextHint",
+			AutoSize = true,
+			Margin = new Padding(3, 0, 3, 10),
 			Dock = DockStyle.Fill,
 			ForeColor = MutedTextColor,
 			TextAlign = ContentAlignment.MiddleLeft,
@@ -12494,9 +13425,11 @@ public class Form1 : Form
 		tableLayoutPanel.Controls.Add(textBox, 0, 1);
 		FlowLayoutPanel flowLayoutPanel = new FlowLayoutPanel
 		{
+			AutoSize = true,
+			AutoSizeMode = AutoSizeMode.GrowAndShrink,
 			Dock = DockStyle.Fill,
 			FlowDirection = FlowDirection.RightToLeft,
-			WrapContents = false,
+			WrapContents = true,
 			Padding = new Padding(0, 6, 0, 0)
 		};
 		actionButton = CreateButton(actionText, PrimaryButtonColor);
@@ -12512,6 +13445,15 @@ public class Form1 : Form
 		flowLayoutPanel.Controls.Add(actionButton);
 		flowLayoutPanel.Controls.Add(button);
 		tableLayoutPanel.Controls.Add(flowLayoutPanel, 0, 2);
+		dialog.CancelButton = button;
+		dialog.Load += (object? _, EventArgs _) =>
+		{
+			Rectangle workingArea = Screen.FromControl(this).WorkingArea;
+			dialog.MinimumSize = Size.Empty;
+			dialog.Size = new Size(Math.Min(dialog.Width, workingArea.Width), Math.Min(dialog.Height, workingArea.Height));
+			dialog.MinimumSize = new Size(Math.Min(460 * dialog.DeviceDpi / 96, dialog.Width), Math.Min(280 * dialog.DeviceDpi / 96, dialog.Height));
+			dialog.Location = new Point(Math.Clamp(Left + (Width - dialog.Width) / 2, workingArea.Left, workingArea.Right - dialog.Width), Math.Clamp(Top + (Height - dialog.Height) / 2, workingArea.Top, workingArea.Bottom - dialog.Height));
+		};
 		return dialog;
 	}
 
@@ -13423,7 +14365,7 @@ public class Form1 : Form
 			}
 			foreach (LoginCredential account in accounts.Where((LoginCredential item) => item.AutoRunEnabled && !IsExpiredAccount(item) && !GameAccountRestrictionClassifier.IsRestrictedState(item.GameAccountRestrictionState)))
 			{
-				if (HasPendingDeckImport(account.Id) || HasOneGameStopRequest(account.Id) || (TryGetBotSession(account.Id, out BotAccountSession session) && session.IsScheduleStopCompletionStarted) || _concurrencyQueue.ContainsKey(account.Id) || !_scheduleArmedAccountIds.Contains(account.Id))
+				if (HasPendingDeckImport(account.Id) || _packJobs.ContainsKey(account.Id) || HasOneGameStopRequest(account.Id) || (TryGetBotSession(account.Id, out BotAccountSession session) && session.IsScheduleStopCompletionStarted) || _concurrencyQueue.ContainsKey(account.Id) || !_scheduleArmedAccountIds.Contains(account.Id))
 				{
 					continue;
 				}
@@ -13451,6 +14393,8 @@ public class Form1 : Form
 						}
 						continue;
 					}
+					case GoldStudioRunState.Finalizing:
+						continue;
 					case GoldStudioRunState.AuthorizationUnavailable:
 					case GoldStudioRunState.JournalUnavailable:
 					case GoldStudioRunState.DeckCompatibilityUnavailable:
@@ -14190,6 +15134,12 @@ public class Form1 : Form
 		}
 	}
 
+	private bool BridgeGoldStudioEnabled()
+	{
+		LocalRuntimeSession localSession = _localSession;
+		return ((object)localSession != null && localSession.GoldStudioEnabled) || _studioSyncClient.Enabled || _goldStudioEnabled;
+	}
+
 	private string GetPipeName(string accountId)
 	{
 		if (_bridgePipeNameResolver != null)
@@ -14201,7 +15151,7 @@ public class Form1 : Form
 		LocalRuntimeSession localSession = _localSession;
 		if ((object)localSession != null && localSession.IsOnline && localSession.BridgeToken != null && localSession.BridgeSecret != null)
 		{
-			UnityBridgeSecurityRegistry.Register(text2, localSession.BridgeToken, localSession.BridgeSecret, localSession.ClientInstanceId);
+			UnityBridgeSecurityRegistry.Register(text2, localSession.BridgeToken, localSession.BridgeSecret, localSession.ClientInstanceId, BridgeGoldStudioEnabled());
 		}
 		else
 		{
@@ -14217,7 +15167,7 @@ public class Form1 : Form
 		{
 			return false;
 		}
-		UnityBridgeSecurityRegistry.Register(pipeName, localSession.BridgeToken, localSession.BridgeSecret, localSession.ClientInstanceId);
+		UnityBridgeSecurityRegistry.Register(pipeName, localSession.BridgeToken, localSession.BridgeSecret, localSession.ClientInstanceId, BridgeGoldStudioEnabled());
 		return true;
 	}
 
@@ -14408,13 +15358,14 @@ public class Form1 : Form
 
 	private static string ResolveBridgeSourcePath()
 	{
-		return new string[4]
+		string baseDirectory = AppContext.BaseDirectory;
+		return new[]
 		{
-			Path.Combine(AppContext.BaseDirectory, "hdt.dll"),
-			Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..\\..\\..\\..\\HsAuto.UnityBridge\\bin\\Release\\netstandard2.0\\hdt.dll")),
-			Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..\\..\\..\\..\\HsAuto.UnityBridge\\bin\\Debug\\netstandard2.0\\hdt.dll")),
-			Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..\\..\\..\\..\\..\\artifacts\\HsAuto-Package-win-x64\\hdt.dll"))
-		}.FirstOrDefault(File.Exists) ?? throw new FileNotFoundException("未找到 hdt.dll 插件，请先构建解决方案。");
+			Path.Combine(baseDirectory, UnityBridgePluginFileName),
+			Path.GetFullPath(Path.Combine(baseDirectory, @"..\..\..\..\plugin-src\bin\Release\netstandard2.0", UnityBridgePluginFileName)),
+			Path.GetFullPath(Path.Combine(baseDirectory, @"..\..\..\..\plugin-src\bin\Debug\netstandard2.0", UnityBridgePluginFileName)),
+			Path.GetFullPath(Path.Combine(baseDirectory, @"..\..\..\..\artifacts\HsAuto-Package-win-x64", UnityBridgePluginFileName))
+		}.FirstOrDefault(File.Exists) ?? throw new FileNotFoundException($"未找到 {UnityBridgePluginFileName} 插件，请先构建插件项目。");
 	}
 
 	[DllImport("user32.dll")]
@@ -14466,6 +15417,10 @@ public class Form1 : Form
 		}
 		GetDeckImportStrategy();
 		account = LoginCredentialStore.LoadById(account.Id) ?? throw new InvalidOperationException("账号已移除。");
+		if (_packJobs.ContainsKey(account.Id))
+		{
+			throw new InvalidOperationException("账号正在开包，请稍后再导入卡组。");
+		}
 		if (!account.HasToken || IsExpiredAccount(account))
 		{
 			throw new InvalidOperationException("账号缺少Token或已到期，无法导入卡组。");
@@ -14686,6 +15641,11 @@ public class Form1 : Form
 		{
 			throw new InvalidOperationException("尚未确认退出匹配，未执行导入，请稍后重试。");
 		}
+		await WaitForAccountMainMenuAsync(account, client, "导入卡组", ct);
+	}
+
+	private async Task WaitForAccountMainMenuAsync(LoginCredential account, UnityBridgeClient client, string operation, CancellationToken ct)
+	{
 		MainMenuStartupCoordinator startup = new MainMenuStartupCoordinator(client);
 		DateTime deadline = DateTime.UtcNow.AddMinutes(3.0);
 		while (DateTime.UtcNow < deadline)
@@ -14698,7 +15658,7 @@ public class Form1 : Form
 			}
 			catch (Exception ex) when ((ex is TimeoutException || ex is IOException) ? true : false)
 			{
-				AppendLogThreadSafe(RuntimeLogFilter.AccountMarker(account.Id) + " 导入卡组：主界面暂未回应，继续等待启动完成。");
+				AppendLogThreadSafe(RuntimeLogFilter.AccountMarker(account.Id) + " [" + operation + "] 主界面暂未回应，继续等待启动完成。");
 				await Task.Delay(1500, ct);
 				continue;
 			}
@@ -14706,24 +15666,29 @@ public class Form1 : Form
 			{
 				if (state.Error?.Contains("timed out", StringComparison.OrdinalIgnoreCase) ?? false)
 				{
-					AppendLogThreadSafe(RuntimeLogFilter.AccountMarker(account.Id) + " 导入卡组：主界面暂未回应，继续等待启动完成。");
+					AppendLogThreadSafe(RuntimeLogFilter.AccountMarker(account.Id) + " [" + operation + "] 主界面暂未回应，继续等待启动完成。");
 					await Task.Delay(1500, ct);
 					continue;
 				}
 				throw new InvalidOperationException(state.Error);
 			}
+			if (state.Data.ValueKind != JsonValueKind.Object || !state.Data.TryGetProperty("scene", out var sceneValue) || sceneValue.ValueKind != JsonValueKind.String)
+			{
+				await Task.Delay(1500, ct);
+				continue;
+			}
 			if (ReadBridgeBoolean(state.Data, "activeGameplay"))
 			{
-				throw new InvalidOperationException("游戏已进入对局，未执行卡组操作。");
+				throw new InvalidOperationException("游戏已进入对局，未执行" + operation + "。");
 			}
-			string text = state.Data.GetProperty("scene").GetString();
+			string text = sceneValue.GetString();
 			if ((!(text == "HUB") && !(text == "LOGIN")) || 1 == 0)
 			{
 				await client.SendAsync("returnAccountDetailsToMainMenu", null, 8000, ct);
 			}
 			else if (!(await startup.TryHandleAsync(claimRewards: false, (string message) =>
 			{
-				AppendLogThreadSafe(RuntimeLogFilter.AccountMarker(account.Id) + " [导入卡组] " + message);
+				AppendLogThreadSafe($"{RuntimeLogFilter.AccountMarker(account.Id)} [{operation}] {message}");
 			}, ct)) && ReadBridgeBoolean(state.Data, "ready"))
 			{
 				return;
@@ -15198,7 +16163,7 @@ public class Form1 : Form
 			ScrollBars = RichTextBoxScrollBars.Vertical,
 			WordWrap = true,
 			Name = "RecentVersionNotes",
-			Text = "v0.9.75\r\n• 修复已有金色、异画或钻石卡时导入卡组仍提示缺卡的问题，自动匹配已有卡牌版本。\r\n• 按账号查看或导出日志时，完整保留卡组导入的预检、合成进度和最终结果。\r\n\r\nv0.9.74\r\n• 金币号工作室登录代理支持Shadowsocks，可按IP、端口、加密方式、密码和到期时间导入。\r\n• 代理到期时间支持仅填写日期；使用Shadowsocks的设备需升级到本版本。\r\n• 兼容战网新版外服邮箱登录页面，继续沿用原有验证码处理规则。\r\n• 原有代理类型、轮换冷却及工作室账号分配继续沿用现有规则。\r\n\r\nv0.9.73\r\n• 客户端策略名称统一。\r\n• 代练智能分配选择标准、狂野或休闲模式时，默认使用最强AI3.0。\r\n• 客户端导入卡组后按当前账号策略运行。\r\n• 导入完成提示显示实际策略，同模式时段统一应用；自动开关和时段时间保持原设置。\r\n\r\nv0.9.72\r\n• 客户端右键菜单新增导入卡组，支持纯代码及含名称的分享文本，全程静默创建。\r\n• 缺卡自动用粉尘合成普通版本，粉尘不足或槽位已满时提示并保留原运行配置。\r\n• 对局中等待本局及结算结束后导入，同模式时段统一启用新卡组和最强AI3.0；时段外创建后继续等待。\r\n• 远程导入弹窗适配手机、平板与桌面，显示等待、创建及最终结果；QQ机器人支持同一导入接口。\r\n\r\nv0.9.71\r\n• 最强AI4.0更名为最强AI2.1；传统策略按基础、最强AI、2.0、2.1、3.0排序；移除狂野暗牧、偶数萨策略。\r\n• 新增每日定时重启电脑、定时关机，默认关闭；设置时间后等待全部账号本局及结算结束再执行。\r\n• 关闭窗口默认进入托盘，可在运行设置调整；托盘支持恢复窗口和退出。\r\n• 一键修复增加二次确认；取消旧运行目录的自动清理。\r\n• 账号控制台新增打完这局停止，默认使用一行一个账号的列表布局。\r\n• 账号列表按搜索条件排序，保留置顶。\r\n\r\nv0.9.70\r\n• 启动后自动清理炉石目录中旧版遗留的 .hsauto-runtime 文件夹，无需手动操作。\r\n• 后续升级不再创建这些目录；保留正在使用、尚未完成或含有未知文件的目录，避免误删。\r\n\r\nv0.9.69\r\n• 运行设置恢复紧凑布局，选项名称右对齐，开关和输入框紧邻显示。\r\n• 对应参数分别成行并统一对齐，适配不同窗口尺寸和DPI缩放，窄窗口自动调整排版。\r\n"
+			Text = "v0.9.75-clean.6（D16）\r\n• 原生登录时自动处理协议弹窗，独立监控进程负责异常恢复。\r\n\r\nv0.9.75-clean.5（移植官方 0.9.92–0.9.97）\r\n• 账号详情支持一键开启所有可用传统卡包：确认数量后静默开包，可中途取消并记录日志。\r\n• 新增“不换友谊赛”与当前版本卡牌收藏进度统计（按品质显示，可在账号详情刷新），两项开关默认关闭，可按全部或单账号设置。\r\n• 控制台底栏新增“自动做任务”“启动后缩小炉石窗口”快捷开关；账号到期时间旁显示剩余天数；统一使用“导入账号”“导出账号”，导出默认简洁版并可切换完整版。\r\n• 启动时校验 overlay_bridge.dll 与随包插件一致，遇到外部文件或内容不一致时提示恢复；优化启动、并发及对局稳定性。\r\n• “关闭窗口进入托盘”默认关闭，已保存设置保持不变。\r\n• 同步传统对局流畅度、烧绳动画恢复、AI3.0 开局读取重试与金币号工作室大厅复核。\r\n\r\nv0.9.75-clean.4（D14 架构与稳定性更新）\r\n• 彻底退役闭源原生组件与旧网页兼容层，切换为纯托管桥接插件 overlay_bridge.dll，支持安全升级清理旧残留。\r\n• 桌面窗口与内置页面标题同步随机化，提升运行环境一致性。\r\n• 新增内存溢出异常自动识别与单账号客户端即刻恢复。\r\n• 补齐竞技场、传统与双人酒馆 AI2/AI3 直连选牌、原生读局与多时段排程保存。\r\n• 新增旅途任务完成后自动继续（全局默认关闭）、全局炉石安装目录选择与退环境新手弹窗自动关闭。\r\n• 普通盒子绑定等待放宽至 3 分钟；支持战网 401 密码错误即时提示、开局前延迟停机复核及竞技场预算即时校验。\r\n\r\nv0.9.75-clean.3（移植官方 0.9.89）\r\n• 酒馆战棋时空酒馆结束后，未购买的卡牌不再叠在普通商店上方；中文卡牌库更新至 36,803 条。\r\n• 新增每周重启电脑（全局、零点、可选星期），与每日重启二选一。\r\n• 竞技场新增购票累计金额上限，可按账号跨重启限额购买并重设额度。\r\n• 主界面稳定等待由固定 8 秒改为随机 3–8 秒。\r\n• 优化传统对局拖牌与瞄准时长，按移动距离调整；调整连续操作间隔。\r\n• 修复最强AI3.0墓地随从超过 100 个时推荐失败的问题。\r\n• 一键修复脚本时保留全局与账号奖励设置，并清理旧运行残留目录。\r\n\r\nv0.9.75\r\n• 修复已有金色、异画或钻石卡时导入卡组仍提示缺卡的问题，自动匹配已有卡牌版本。\r\n• 按账号查看或导出日志时，完整保留卡组导入的预检、合成进度和最终结果。\r\n\r\nv0.9.74\r\n• 金币号工作室登录代理支持Shadowsocks，可按IP、端口、加密方式、密码和到期时间导入。\r\n• 代理到期时间支持仅填写日期；使用Shadowsocks的设备需升级到本版本。\r\n• 兼容战网新版外服邮箱登录页面，继续沿用原有验证码处理规则。\r\n• 原有代理类型、轮换冷却及工作室账号分配继续沿用现有规则。\r\n\r\nv0.9.73\r\n• 客户端策略名称统一。\r\n• 代练智能分配选择标准、狂野或休闲模式时，默认使用最强AI3.0。\r\n• 客户端导入卡组后按当前账号策略运行。\r\n• 导入完成提示显示实际策略，同模式时段统一应用；自动开关和时段时间保持原设置。\r\n\r\nv0.9.72\r\n• 客户端右键菜单新增导入卡组，支持纯代码及含名称的分享文本，全程静默创建。\r\n• 缺卡自动用粉尘合成普通版本，粉尘不足或槽位已满时提示并保留原运行配置。\r\n• 对局中等待本局及结算结束后导入，同模式时段统一启用新卡组和最强AI3.0；时段外创建后继续等待。\r\n• 远程导入弹窗适配手机、平板与桌面，显示等待、创建及最终结果；QQ机器人支持同一导入接口。\r\n\r\nv0.9.71\r\n• 最强AI4.0更名为最强AI2.1；传统策略按基础、最强AI、2.0、2.1、3.0排序；移除狂野暗牧、偶数萨策略。\r\n• 新增每日定时重启电脑、定时关机，默认关闭；设置时间后等待全部账号本局及结算结束再执行。\r\n• 关闭窗口默认进入托盘，可在运行设置调整；托盘支持恢复窗口和退出。\r\n• 一键修复增加二次确认；取消旧运行目录的自动清理。\r\n• 账号控制台新增打完这局停止，默认使用一行一个账号的列表布局。\r\n• 账号列表按搜索条件排序，保留置顶。\r\n\r\nv0.9.70\r\n• 启动后自动清理炉石目录中旧版遗留的 .hsauto-runtime 文件夹，无需手动操作。\r\n• 后续升级不再创建这些目录；保留正在使用、尚未完成或含有未知文件的目录，避免误删。\r\n\r\nv0.9.69\r\n• 运行设置恢复紧凑布局，选项名称右对齐，开关和输入框紧邻显示。\r\n• 对应参数分别成行并统一对齐，适配不同窗口尺寸和DPI缩放，窄窗口自动调整排版。\r\n"
 		};
 		int num = richTextBox.Text.IndexOf("\nv0.", StringComparison.Ordinal);
 		richTextBox.Select(0, (num < 0) ? richTextBox.TextLength : num);
@@ -15276,14 +16241,14 @@ public class Form1 : Form
 		repairScriptButton.Click += RepairScriptButton_Click;
 		uiToolTip.SetToolTip(repairScriptButton, "关闭全部炉石并清理插件与本地缓存。已保存的账号、登录凭据、远程设备绑定及远程设置都会保留，然后重启脚本客户端。");
 		flowLayoutPanel.Controls.Add(repairScriptButton);
-		importTokensButton = CreateButton("导入token", PrimaryButtonColor, 8.5f);
+		importTokensButton = CreateButton("导入账号", PrimaryButtonColor, 8.5f);
 		importTokensButton.Padding = new Padding(2, 0, 2, 0);
 		importTokensButton.Margin = new Padding(3, 0, 3, 4);
 		importTokensButton.Dock = DockStyle.None;
 		importTokensButton.Size = new Size(108, 34);
 		importTokensButton.Click += ImportTokensButton_Click;
 		flowLayoutPanel.Controls.Add(importTokensButton);
-		viewTokensButton = CreateButton("查看token", SecondaryButtonColor, 8.5f);
+		viewTokensButton = CreateButton("导出账号", SecondaryButtonColor, 8.5f);
 		viewTokensButton.Padding = new Padding(2, 0, 2, 0);
 		viewTokensButton.Margin = new Padding(3, 0, 3, 4);
 		viewTokensButton.Dock = DockStyle.None;
@@ -16035,6 +17000,7 @@ public class Form1 : Form
 		flowLayoutPanel.Controls.Add(UiLayout.Inline(clientDisconnectAutoRecoveryCheckBox, CreateFieldLabel("等待"), clientDisconnectRecoveryDelaySecondsNumeric, CreateFieldLabel("秒")));
 		flowLayoutPanel.Controls.Add(newcomerTutorialCheckBox);
 		flowLayoutPanel.Controls.Add(automaticUpdateInstallCheckBox);
+		flowLayoutPanel.Controls.Add(BuildGlobalHearthstonePathControl());
 		flowLayoutPanel.Controls.Add(BuildPowerSettings());
 		new FlowLayoutPanel
 		{
@@ -16058,6 +17024,8 @@ public class Form1 : Form
 		flowLayoutPanel.Controls.Add(BuildManualStartManagementControl());
 		flowLayoutPanel.Controls.Add(BuildLoanerDeckControls());
 		flowLayoutPanel.Controls.Add(BuildAccountRewardControls());
+		flowLayoutPanel.Controls.Add(BuildCollectionSettings());
+		flowLayoutPanel.Controls.Add(BuildJourneyControls());
 		flowLayoutPanel.Controls.Add(BuildOpponentEmoteReplyControls());
 		tableLayoutPanel3.Controls.Add(flowLayoutPanel, 0, 4);
 		battlegroundsMaxMatchMinutesNumeric = CreateNumeric(1m, 240m, 1m);
@@ -16111,7 +17079,7 @@ public class Form1 : Form
 		spendAllGoldOnArenaTicketsCheckBox = CreateCheckBox("将金币全部购买门票");
 		spendAllGoldOnArenaTicketsCheckBox.Name = "SpendAllGoldOnArenaTicketsCheckBox";
 		spendAllGoldOnArenaTicketsCheckBox.CheckedChanged += RunLimitSettingsControlChanged;
-		uiToolTip.SetToolTip(spendAllGoldOnArenaTicketsCheckBox, "仅地上、地下竞技场生效。进入竞技场页面后逐张购买通票，确认到账后继续，直到金币不足。本项优先于解锁停止和“不用金币主动购买通票”。默认关闭。");
+		uiToolTip.SetToolTip(spendAllGoldOnArenaTicketsCheckBox, "仅地上、地下竞技场生效。逐张购买通票并确认到账；金额留空时买到金币不足，填写金额后按本账号跨重启累计上限购买。本项优先于解锁停止和“不用金币主动购买通票”。默认关闭。");
 		uiToolTip.SetToolTip(doNotPurchaseArenaTicketsWithGoldCheckBox, "仅竞技场模式生效。只消耗账号已有通票；通票不足以入场时停止该账号脚本，不使用金币购买。新配置默认开启。");
 		stopAfterArenaRoundsCheckBox = CreateCheckBox("运行");
 		stopAfterArenaRoundsCheckBox.Name = "StopAfterArenaRoundsCheckBox";
@@ -16618,7 +17586,7 @@ public class Form1 : Form
 		options2.Controls.Add(CreateAiStrategyField("超强AI 重启间隔", neteaseBoxBattlegroundsRecoveryCooldownSecondsNumeric, "秒"));
 		options3.Controls.Add(doNotPurchaseArenaTicketsWithGoldCheckBox);
 		options3.Controls.Add(stopAfterUndergroundArenaUnlockedCheckBox);
-		options3.Controls.Add(spendAllGoldOnArenaTicketsCheckBox);
+		options3.Controls.Add(BuildArenaTicketBudgetSettings());
 		arenaAi2LowWinRateCheckBox = CreateCheckBox("更强AI2.0/3.0胜率低于");
 		arenaAi2LowWinRateCheckBox.Name = "ArenaAi2LowWinRateCheckBox";
 		arenaAi2LowWinRateThresholdNumeric = CreateNumeric(1m, 100m, 1m);
@@ -17190,6 +18158,8 @@ public class Form1 : Form
 				string previous = "";
 				bool saved = false;
 				int verifications = 0;
+				bool credentialRejected = false;
+				bool stoppedForCredentials = false;
 				for (int attempt = 1; attempt <= ((!useStudio) ? 1 : 3); attempt++)
 				{
 					EmailLoginLease lease = null;
@@ -17264,6 +18234,13 @@ public class Form1 : Form
 							failed++;
 							return;
 						}
+						if (credentialRejected || (lease?.RetryAfterCredentialRejection ?? false))
+						{
+							stoppedForCredentials = true;
+							AppendLog("[邮箱登录] 已确认账号或密码错误，重试仍未登录成功，已停止该账号自动登录。");
+							break;
+						}
+						credentialRejected = dialog.FailureCode == "credentials-rejected";
 						if (!(dialog.FailureCode == "verification-required"))
 						{
 							goto IL_0775;
@@ -17284,7 +18261,7 @@ public class Form1 : Form
 				}
 				if (!saved)
 				{
-					if (useStudio)
+					if (useStudio && !stoppedForCredentials)
 					{
 						queued++;
 					}
@@ -17796,6 +18773,7 @@ public class Form1 : Form
 			}
 			goldStudioReport3.State = state;
 			goldStudioReport.CompletionSnapshot = item.CompletionSnapshot;
+			goldStudioReport.DeferReviewRevision = ((item.ReviewDeferred && item.State == "finalizing" && value != null && item.CompletionSnapshot == null && !IsClientRunning(value.Id) && !IsBotRunning(value.Id) && GetGoldStudioRunState(value) == GoldStudioRunState.Finalizing) ? new long?(item.ConfigurationRevision) : ((long?)null));
 			goldStudioReport.FailureKind = item.FailureKind;
 			goldStudioReport.Gold = item.Gold ?? GetRemoteProgressFromGrid(item.LocalAccountId)?.Gold;
 			goldStudioReport.RestrictionCode = value?.GameAccountRestrictionErrorCode ?? item.RestrictionCode;
@@ -17973,6 +18951,12 @@ public class Form1 : Form
 					}
 					else
 					{
+						if (item.ReviewDeferred && item.State == "finalizing" && response.RunningEnabled && item.ConfigurationRevision == assignment.ConfigurationRevision && DateTime.UtcNow - item.ReviewDeferredAtUtc > TimeSpan.FromMinutes(2.0))
+						{
+							item.ReviewDeferred = false;
+							item.ReviewFailures = 0;
+							item.Error = "云端仍保留本次分配，重新登录复核。";
+						}
 						if (account == null && item.State != "removed" && !string.IsNullOrEmpty(assignment.Configuration.Token))
 						{
 							try
@@ -18058,6 +19042,8 @@ public class Form1 : Form
 										item.CompletionSnapshot = null;
 										item.Gold = null;
 										item.Error = "";
+										item.ReviewFailures = 0;
+										item.ReviewDeferred = false;
 									}
 									account.RunMode = configuration.RunMode;
 									account.ConstructedFormat = configuration.ConstructedFormat;
@@ -18310,6 +19296,9 @@ public class Form1 : Form
 			item.Gold = snapshot.Gold;
 			item.State = "finalizing";
 			item.CompletionSnapshot = null;
+			item.IdleReviewClient = GetCurrentManagedClientIdentity(account.Id);
+			item.ReviewFailures = 0;
+			item.ReviewDeferred = false;
 			item.Error = "工作室目标已达标，正在重新读取最终账号数据，尚未完成。";
 			GoldStudioLocalStore.Save(_goldStudioItems.Values);
 			LoginCredential loginCredential = LoginCredentialStore.LoadById(account.Id);
@@ -18324,32 +19313,89 @@ public class Form1 : Form
 		return "已达到工作室目标 " + GoldStudioTargetDescription(item) + "，保留炉石，复核数据并等待云端确认后自动换号。";
 	}
 
+	private void LogStudioReview(LoginCredential account, string message)
+	{
+		AppendLogThreadSafe($"[{DateTime.Now:HH:mm:ss}] [{GetLogAccount(account)}] [工作室] {message}");
+	}
+
+	private bool CurrentReview(LoginCredential account, GoldStudioLocalItem item, long revision)
+	{
+		if (GoldStudioItem(account) == item && item.State == "finalizing" && item.ConfigurationRevision == revision && item.CompletionSnapshot == null && !_hearthstoneUpdatePaused && IsConcurrencyStartCurrent(account.Id))
+		{
+			return GetGoldStudioRunState(account) == GoldStudioRunState.Finalizing;
+		}
+		return false;
+	}
+
 	private void QueueGoldStudioFinalization(LoginCredential account, GoldStudioLocalItem item)
 	{
-		if (item.CompletionSnapshot != null || GetGoldStudioRunState(account) != GoldStudioRunState.Finalizing || !_goldStudioFinalizing.Add(item.ClaimId))
+		if (item.ReviewDeferred || item.CompletionSnapshot != null || GetGoldStudioRunState(account) != GoldStudioRunState.Finalizing || !_goldStudioFinalizing.Add(item.ClaimId))
 		{
 			return;
 		}
-		BeginInvoke(async () =>
+		if (IsDisposed || Disposing)
+		{
+			_goldStudioFinalizing.Remove(item.ClaimId);
+			return;
+		}
+		long revision = item.ConfigurationRevision;
+		Action finalizeReview = async () =>
 		{
 			try
 			{
 				await _accountOperations.RunAsync(account.Id, async (CancellationToken ct) =>
 				{
-					if (GetGoldStudioRunState(account) == GoldStudioRunState.Finalizing)
+					if (CurrentReview(account, item, revision))
 					{
 						await StopBotForAccountAsync(account.Id);
-						bool flag = !IsClientRunning(account.Id);
-						if (flag)
+						if (CurrentReview(account, item, revision))
 						{
-							flag = !(await EnsureClientForAccountAsync(account));
-						}
-						if (!flag)
-						{
-							UnityBridgeClient client = new UnityBridgeClient(GetPipeName(account.Id));
-							if (await WaitForGoldStudioCompletionMainMenuAsync(account, client, ct))
+							if (!IsClientRunning(account.Id))
 							{
-								await CaptureGoldStudioCompletionAsync(account, item, ct);
+								if (!GoldStudioHasStartCapacity(account) || !_goldStudioStarting.Add(account.Id))
+								{
+									return;
+								}
+								try
+								{
+									if (!(await EnsureClientForAccountAsync(account, ct, stopUnauthenticatedClientOnFailure: true)))
+									{
+										return;
+									}
+								}
+								finally
+								{
+									_goldStudioStarting.Remove(account.Id);
+								}
+							}
+							if (CurrentReview(account, item, revision))
+							{
+								ManagedClientIdentity identity = GetCurrentManagedClientIdentity(account.Id);
+								if (identity == null || !identity.IsRunning())
+								{
+									item.Error = "等待确认本账号客户端进程，稍后复核。";
+									LogStudioReview(account, item.Error);
+								}
+								else
+								{
+									UnityBridgeClient client = new UnityBridgeClient(GetPipeName(account.Id));
+									GoldStudioReview review = new GoldStudioReview();
+									try
+									{
+										if (await WaitForGoldStudioCompletionMainMenuAsync(account, client, ct, review) && CurrentReview(account, item, revision) && identity.IsRunning())
+										{
+											await CaptureGoldStudioCompletionAsync(account, item, review, client, identity, ct);
+										}
+									}
+									catch (Exception ex3) when ((ex3 is TimeoutException || ex3 is IOException) ? true : false)
+									{
+										review.Reason = "游戏通信暂时中断 " + ex3.GetType().Name;
+									}
+									if (CurrentReview(account, item, revision))
+									{
+										await HandleFailedReviewAsync(account, item, revision, identity, client, review, ct);
+									}
+								}
 							}
 						}
 					}
@@ -18358,199 +19404,367 @@ public class Form1 : Form
 			catch (OperationCanceledException) when (_accountDetailsCancellation.IsCancellationRequested)
 			{
 			}
-			catch (Exception ex2)
+			catch (Exception ex2) when (!MemoryFailure.Is(ex2))
 			{
-				item.Error = "最终账号数据尚未同步，保留炉石等待重试。";
-				AppendLogThreadSafe($"[{DateTime.Now:HH:mm:ss}] [工作室] 最终数据复核暂未完成；accountId={account.Id} reason={ex2.GetType().Name}");
+				if (CurrentReview(account, item, revision))
+				{
+					item.Error = "复核暂未完成（" + ex2.GetType().Name + "），等待重试。";
+				}
+				LogStudioReview(account, "最终数据复核暂未完成，原因=" + ex2.GetType().Name);
 			}
 			finally
 			{
 				_goldStudioFinalizing.Remove(item.ClaimId);
 			}
-		});
+		};
+		try
+		{
+			BeginInvoke(finalizeReview);
+		}
+		catch (InvalidOperationException) when (IsDisposed || Disposing)
+		{
+			_goldStudioFinalizing.Remove(item.ClaimId);
+		}
 	}
 
-	private async Task<bool> WaitForGoldStudioCompletionMainMenuAsync(LoginCredential account, UnityBridgeClient client, CancellationToken ct)
+	private async Task HandleFailedReviewAsync(LoginCredential account, GoldStudioLocalItem item, long revision, ManagedClientIdentity identity, UnityBridgeClient client, GoldStudioReview review, CancellationToken ct)
 	{
-		MainMenuStartupCoordinator startup = new MainMenuStartupCoordinator(client);
+		item.Error = "最终复核等待重试，" + review.Reason + "。";
+		LogStudioReview(account, item.Error + " " + review.MenuState);
+		if (!identity.IsRunning() || IsBotRunning(account.Id))
+		{
+			return;
+		}
+		BridgeResponse bridgeResponse = await client.SendAsync("mainMenuState", new
+		{
+			finalReview = true
+		}, 8000, ct);
+		if (bridgeResponse.Ok)
+		{
+			if (bridgeResponse.Data.ValueKind != JsonValueKind.Object || !bridgeResponse.Data.TryGetProperty("activeGameplay", out var value) || value.ValueKind != JsonValueKind.False
+				|| !bridgeResponse.Data.TryGetProperty("scene", out var reviewScene) || reviewScene.ValueKind != JsonValueKind.String)
+			{
+				item.IdleReviewClient = null;
+				return;
+			}
+			if (GoldStudioReview.AtReviewHub(bridgeResponse.Data))
+			{
+				item.IdleReviewClient = identity;
+			}
+		}
+		else
+		{
+			review.MenuUnavailable(bridgeResponse.Error, DateTimeOffset.UtcNow);
+			bool flag = (!review.SawIdleHub && item.IdleReviewClient != identity) || !review.SustainedTimeout(DateTimeOffset.UtcNow);
+			if (!flag)
+			{
+				flag = !(await Task.Run(() => IsUnresponsiveReviewWindow(identity), ct));
+			}
+			if (flag)
+			{
+				return;
+			}
+			LogStudioReview(account, "已确认的局外进程持续通信超时，且游戏窗口无响应。");
+		}
+		if (!CurrentReview(account, item, revision) || IsBotRunning(account.Id) || !identity.IsRunning() || GetCurrentManagedClientIdentity(account.Id) != identity)
+		{
+			return;
+		}
+		item.ReviewFailures++;
+		SaveGoldStudioCompletionState(account, item);
+		if (item.ReviewFailures == 2 || item.ReviewFailures >= 4)
+		{
+			ct.ThrowIfCancellationRequested();
+			await StopClientForRecoveryIdentityAsync(account, identity);
+			await ReleaseIdleClientCapacityAsync(account.Id);
+			if (CurrentReview(account, item, revision) && !identity.IsRunning() && !IsClientRunning(account.Id))
+			{
+				item.ReviewDeferred = item.ReviewFailures >= 4;
+				item.ReviewDeferredAtUtc = (item.ReviewDeferred ? DateTime.UtcNow : default(DateTime));
+				item.IdleReviewClient = null;
+				item.Error = (item.ReviewDeferred ? ("重登后复核仍未通过（" + review.Reason + "），等待云端安排稍后复核。") : ("复核连续未通过（" + review.Reason + "），将重新登录本账号刷新数据。"));
+				SaveGoldStudioCompletionState(account, item);
+				LogStudioReview(account, item.Error);
+				_studioSyncClient.RequestGoldStudioSync();
+			}
+		}
+	}
+
+	private static bool IsUnresponsiveReviewWindow(ManagedClientIdentity identity)
+	{
+		try
+		{
+			using Process process = Process.GetProcessById(identity.ProcessId);
+			return identity.Matches(process) && process.MainWindowHandle != IntPtr.Zero && !process.Responding;
+		}
+		catch (Exception ex) when ((ex is ArgumentException || ex is InvalidOperationException || ex is Win32Exception) ? true : false)
+		{
+			return false;
+		}
+	}
+
+	private async Task<bool> WaitForGoldStudioCompletionMainMenuAsync(LoginCredential account, UnityBridgeClient client, CancellationToken ct, GoldStudioReview? review = null)
+	{
+		MainMenuStartupCoordinator startup = new MainMenuStartupCoordinator(client)
+		{
+			IncludeEndOfGameXp = (review != null)
+		};
 		DateTimeOffset deadline = DateTimeOffset.UtcNow.AddMinutes(2.0);
-		AppendLogThreadSafe($"[{DateTime.Now:HH:mm:ss}] [工作室] 返回主界面，等待动画和账号数据稳定后复核；accountId={account.Id}");
+		LogStudioReview(account, "返回主界面，等待动画和账号数据稳定后复核。");
+		DateTimeOffset nextDiagnostic = DateTimeOffset.UtcNow.AddSeconds(12.0);
 		while (DateTimeOffset.UtcNow < deadline)
 		{
 			ct.ThrowIfCancellationRequested();
 			GoldStudioRunState goldStudioRunState = GetGoldStudioRunState(account);
-			if ((goldStudioRunState != GoldStudioRunState.Ready && goldStudioRunState != GoldStudioRunState.Finalizing) || 1 == 0)
+			bool stopWaiting;
+			if (review != null)
+			{
+				stopWaiting = goldStudioRunState != GoldStudioRunState.Finalizing;
+			}
+			else
+			{
+				stopWaiting = goldStudioRunState != GoldStudioRunState.Ready && goldStudioRunState != GoldStudioRunState.Finalizing;
+			}
+			if (stopWaiting)
 			{
 				LogGoldStudioRunState(account, goldStudioRunState);
 				return false;
 			}
-			BridgeResponse state = await client.SendAsync("mainMenuState", null, 8000, ct);
-			if (!state.Ok)
+			BridgeResponse state = await client.SendAsync("mainMenuState", new
 			{
-				AppendLogThreadSafe($"[{DateTime.Now:HH:mm:ss}] [工作室] 主界面状态暂时不可用，稍后重试；accountId={account.Id} reason={state.Error}");
+				finalReview = (review != null)
+			}, 8000, ct);
+			if (!state.Ok || state.Data.ValueKind != JsonValueKind.Object
+				|| !state.Data.TryGetProperty("activeGameplay", out var gameplay) || gameplay.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+				|| !state.Data.TryGetProperty("scene", out var sceneValue) || sceneValue.ValueKind != JsonValueKind.String)
+			{
+				review?.MenuUnavailable(state.Error, DateTimeOffset.UtcNow);
+				if (review != null)
+				{
+					GoldStudioLocalItem goldStudioLocalItem = GoldStudioItem(account);
+					if (goldStudioLocalItem != null && goldStudioLocalItem.State == "finalizing")
+					{
+						goldStudioLocalItem.Error = "最终复核中，" + review.Reason + "，等待游戏恢复响应。";
+					}
+				}
+				LogStudioReview(account, (review?.Reason ?? "主界面状态暂时不可用") + "，稍后重试。");
 				await Task.Delay(2000, ct);
 				continue;
 			}
-			if (state.Data.GetProperty("activeGameplay").GetBoolean())
+			if (gameplay.GetBoolean())
 			{
-				AppendLogThreadSafe($"[{DateTime.Now:HH:mm:ss}] [工作室] 仍在对局中，等待结算后复核；accountId={account.Id}");
+				if (review != null)
+				{
+					review.Reason = "仍在对局中";
+					GoldStudioLocalItem goldStudioLocalItem2 = GoldStudioItem(account);
+					if (goldStudioLocalItem2 != null)
+					{
+						goldStudioLocalItem2.IdleReviewClient = null;
+					}
+				}
+				LogStudioReview(account, "仍在对局中，等待结算后复核。");
 				return false;
 			}
-			string text = state.Data.GetProperty("scene").GetString();
-			bool flag;
-			switch (text)
+			string scene = sceneValue.GetString();
+			if (review != null)
 			{
-			case "TOURNAMENT":
+				review.Reason = startup.Status;
+				if (review.ObserveMenu(state.Data, DateTimeOffset.UtcNow))
+				{
+					LogStudioReview(account, "大厅已稳定25秒，" + review.Reason + "，改为只读复核三次。" + review.MenuState);
+					return true;
+				}
+				if (DateTimeOffset.UtcNow >= nextDiagnostic)
+				{
+					GoldStudioLocalItem goldStudioLocalItem3 = GoldStudioItem(account);
+					if (goldStudioLocalItem3 != null && goldStudioLocalItem3.State == "finalizing")
+					{
+						goldStudioLocalItem3.Error = "最终复核中，" + review.Reason + "。" + review.MenuState;
+					}
+					LogStudioReview(account, "复核准备中，" + review.Reason + "，" + review.MenuState);
+					nextDiagnostic = DateTimeOffset.UtcNow.AddSeconds(30.0);
+				}
+			}
+			if (scene == "TOURNAMENT")
+			{
 				await client.SendAsync("returnNewcomerToMainMenu", null, 8000, ct);
-				break;
-			default:
-				if (text.Length == 0)
+			}
+			else
+			{
+				bool mainMenuScene = string.IsNullOrEmpty(scene) || scene == "HUB" || scene == "LOGIN";
+				if (!mainMenuScene && (review != null || !ReadBridgeBoolean(state.Data, "atMainMenu")))
 				{
-					goto case "HUB";
-				}
-				goto case null;
-			case "HUB":
-			case "LOGIN":
-				flag = true;
-				goto IL_0402;
-			case null:
-				{
-					flag = false;
-					goto IL_0402;
-				}
-				IL_0402:
-				if (!flag && !state.Data.GetProperty("atMainMenu").GetBoolean())
-				{
-					await client.SendAsync("returnAccountDetailsToMainMenu", null, 8000, ct);
+					if (!(await client.SendAsync("returnAccountDetailsToMainMenu", null, 8000, ct)).Ok && review != null)
+					{
+						review.Reason = "从" + scene + "返回大厅失败";
+					}
 				}
 				else if (!(await startup.TryHandleAsync(claimRewards: false, (string message) =>
 				{
-					AppendLogThreadSafe($"[{DateTime.Now:HH:mm:ss}] [工作室] {message}；accountId={account.Id}");
+					LogStudioReview(account, message);
 				}, ct)))
 				{
 					if (startup.StartScreenVisible)
 					{
 						await client.SendAsync("dismissStartScreen", null, 8000, ct);
 					}
-					else if (state.Data.GetProperty("ready").GetBoolean())
+					else if (ReadBridgeBoolean(state.Data, "ready") && (review == null || GoldStudioReview.AtReviewHub(state.Data)))
 					{
 						return true;
 					}
 				}
-				break;
 			}
-			if (startup.Status == "主界面奖励收尾超时请求恢复")
+			if (startup.Status == "主界面奖励收尾超时请求恢复" && (review == null || !GoldStudioReview.AtReviewHub(state.Data)))
 			{
 				break;
 			}
 			await Task.Delay(1000, ct);
 		}
-		AppendLogThreadSafe($"[{DateTime.Now:HH:mm:ss}] [工作室] 主界面尚未稳定，保留账号稍后重试；accountId={account.Id}");
+		LogStudioReview(account, "主界面尚未稳定，" + startup.Status + "，" + review?.MenuState);
 		return false;
 	}
 
-	private async Task CaptureGoldStudioCompletionAsync(LoginCredential account, GoldStudioLocalItem item, CancellationToken ct)
+	private async Task CaptureGoldStudioCompletionAsync(LoginCredential account, GoldStudioLocalItem item, GoldStudioReview review, UnityBridgeClient client, ManagedClientIdentity identity, CancellationToken ct)
 	{
-		HearthstoneAccountDetailsSnapshot previous = null;
 		long revision = item.ConfigurationRevision;
-		for (int attempt = 0; attempt < 4; attempt++)
+		for (int attempt = 0; attempt < 9; attempt++)
 		{
 			ct.ThrowIfCancellationRequested();
-			if (item.State != "finalizing" || item.LicenseHash != GoldStudioLicenseHash || revision != item.ConfigurationRevision || GetGoldStudioRunState(account) != GoldStudioRunState.Finalizing)
+			if (!CurrentReview(account, item, revision) || !identity.IsRunning())
 			{
-				return;
+				break;
 			}
-			HearthstoneAccountDetailsSnapshot hearthstoneAccountDetailsSnapshot = await ReadAccountDetailsSnapshotAsync(account.Id, allowInGame: false, ct, "工作室目标达标最终复核");
-			bool? flag = GoldStudioTargetMet(item, hearthstoneAccountDetailsSnapshot);
-			if (flag == false)
+			if (attempt > 0 && review.ReadOnlyFallback)
+			{
+				BridgeResponse bridgeResponse = await client.SendAsync("mainMenuState", new
+				{
+					finalReview = true
+				}, 8000, ct);
+				if (!bridgeResponse.Ok || !GoldStudioReview.AtReviewHub(bridgeResponse.Data))
+				{
+					review.Reason = "大厅状态已改变";
+					break;
+				}
+			}
+			HearthstoneAccountDetailsSnapshot snapshot;
+			try
+			{
+				snapshot = await ReadAccountDetailsSnapshotAsync(account.Id, allowInGame: false, ct, "工作室目标达标最终复核");
+			}
+			catch (TimeoutException) when (attempt < 2)
+			{
+				review.InterruptData();
+				LogStudioReview(account, "本次读取超时，重新读取连续快照。");
+				await Task.Delay(2000, ct);
+				continue;
+			}
+			if (!CurrentReview(account, item, revision) || !identity.IsRunning() || GetCurrentManagedClientIdentity(account.Id) != identity)
+			{
+				break;
+			}
+			bool? flag = GoldStudioTargetMet(item, snapshot);
+			bool flag2 = review.ObserveData(snapshot);
+			if (snapshot.InGame)
+			{
+				break;
+			}
+			if ((flag == false) & flag2)
 			{
 				item.State = "assigned";
 				item.Gold = null;
 				item.Error = "最终目标复核未达标，继续运行。";
-				if (hearthstoneAccountDetailsSnapshot.Ready)
+				item.ReviewFailures = 0;
+				item.ReviewDeferred = false;
+				if (snapshot.Ready)
 				{
-					UpdateAccountResourcesCell(account.Id, _accountProgressCacheStore.Merge(account.Id, hearthstoneAccountDetailsSnapshot, DateTimeOffset.Now));
+					UpdateAccountResourcesCell(account.Id, _accountProgressCacheStore.Merge(account.Id, snapshot, DateTimeOffset.Now));
 				}
 				SaveGoldStudioCompletionState(account, item);
-				return;
+				break;
 			}
-			if (hearthstoneAccountDetailsSnapshot.Ready)
+			if (snapshot.Ready)
 			{
-				AccountProgressSummary summary = _accountProgressCacheStore.Merge(account.Id, hearthstoneAccountDetailsSnapshot, DateTimeOffset.Now);
+				AccountProgressSummary summary = _accountProgressCacheStore.Merge(account.Id, snapshot, DateTimeOffset.Now);
 				UpdateAccountResourcesCell(account.Id, summary);
 			}
-			if (flag == true && GoldStudioCompletionPolicy.IsStable(previous, hearthstoneAccountDetailsSnapshot))
+			if ((flag == true) & flag2)
 			{
 				LoginCredential loginCredential = LoginCredentialStore.LoadById(account.Id);
-				if (loginCredential != null && !(item.State != "finalizing") && revision == item.ConfigurationRevision && !(item.LicenseHash != GoldStudioLicenseHash))
+				if (loginCredential == null || item.State != "finalizing" || revision != item.ConfigurationRevision || item.LicenseHash != GoldStudioLicenseHash)
 				{
-					AccountProgressSummary accountProgressSummary = _accountProgressCacheStore.Load(account.Id, DateTimeOffset.Now);
-					RemoteAccountSyncItem remoteAccountSyncItem = ToRemoteAccount(loginCredential);
-					List<RemoteSelectOption> source;
-					if (remoteAccountSyncItem.RunMode == "Constructed")
-					{
-						source = remoteAccountSyncItem.ConstructedStrategies;
-					}
-					else
-					{
-						source = (remoteAccountSyncItem.RunMode.StartsWith("Arena", StringComparison.Ordinal) ? remoteAccountSyncItem.ArenaStrategies : remoteAccountSyncItem.BattlegroundsStrategies);
-					}
-					string strategy;
-					if (remoteAccountSyncItem.RunMode == "Constructed")
-					{
-						strategy = remoteAccountSyncItem.ConstructedStrategyName;
-					}
-					else
-					{
-						strategy = (remoteAccountSyncItem.RunMode.StartsWith("Arena", StringComparison.Ordinal) ? remoteAccountSyncItem.ArenaStrategyName : remoteAccountSyncItem.StrategyName);
-					}
-					item.CompletionSnapshot = new GoldStudioCompletionSnapshot
-					{
-						ConfigurationRevision = revision,
-						CapturedAtUtc = DateTime.UtcNow,
-						Gold = hearthstoneAccountDetailsSnapshot.Gold,
-						Level = hearthstoneAccountDetailsSnapshot.CurrentLevel,
-						Dust = hearthstoneAccountDetailsSnapshot.TotalDust,
-						ArenaTickets = hearthstoneAccountDetailsSnapshot.ArenaTickets,
-						CardPackCount = hearthstoneAccountDetailsSnapshot.CardPackCount.Value,
-						UndergroundArenaUnlocked = ((accountProgressSummary?.UndergroundArenaUnlocked ?? false) ? new bool?(true) : hearthstoneAccountDetailsSnapshot.UndergroundArenaUnlocked),
-						StandardRank = FormatCompactRank(hearthstoneAccountDetailsSnapshot.StandardRank),
-						WildRank = FormatCompactRank(hearthstoneAccountDetailsSnapshot.WildRank),
-						StandardRankLevel = GoldStudioRankLevel(hearthstoneAccountDetailsSnapshot.StandardRank),
-						WildRankLevel = GoldStudioRankLevel(hearthstoneAccountDetailsSnapshot.WildRank),
-						BattlegroundsRating = hearthstoneAccountDetailsSnapshot.BattlegroundsRating,
-						TotalRuntimeSeconds = (accountProgressSummary?.TotalRuntimeSeconds ?? 0),
-						Mode = ((remoteAccountSyncItem.RunMode == "Constructed") ? ("Constructed:" + remoteAccountSyncItem.ConstructedFormat) : remoteAccountSyncItem.RunMode),
-						StrategyKey = strategy,
-						Strategy = (source.FirstOrDefault((RemoteSelectOption s) => s.Value == strategy)?.Label ?? strategy),
-						Deck = remoteAccountSyncItem.ConstructedDeckName,
-						AutoRunEnabled = remoteAccountSyncItem.AutoRunEnabled,
-						AccountExpiresAtUtc = remoteAccountSyncItem.AccountExpiresAtUtc
-					};
-					item.Gold = hearthstoneAccountDetailsSnapshot.Gold;
-					item.Error = "最终账号数据已复核，等待云端保存并确认完成。";
-					try
-					{
-						SaveGoldStudioCompletionState(account, item);
-					}
-					catch
-					{
-						item.CompletionSnapshot = null;
-						throw;
-					}
-					_studioSyncClient.RequestGoldStudioSync();
-					AppendLogThreadSafe($"[{DateTime.Now:HH:mm:ss}] [工作室] 最终数据已复核；accountId={account.Id} gold={hearthstoneAccountDetailsSnapshot.Gold} tickets={hearthstoneAccountDetailsSnapshot.ArenaTickets} packs={hearthstoneAccountDetailsSnapshot.CardPackCount} underground={item.CompletionSnapshot.UndergroundArenaUnlocked}；等待云端确认后下机。");
+					break;
 				}
-				return;
+				AccountProgressSummary accountProgressSummary = _accountProgressCacheStore.Load(account.Id, DateTimeOffset.Now);
+				RemoteAccountSyncItem remoteAccountSyncItem = ToRemoteAccount(loginCredential);
+				List<RemoteSelectOption> source;
+				if (remoteAccountSyncItem.RunMode == "Constructed")
+				{
+					source = remoteAccountSyncItem.ConstructedStrategies;
+				}
+				else
+				{
+					source = (remoteAccountSyncItem.RunMode.StartsWith("Arena", StringComparison.Ordinal) ? remoteAccountSyncItem.ArenaStrategies : remoteAccountSyncItem.BattlegroundsStrategies);
+				}
+				string strategy;
+				if (remoteAccountSyncItem.RunMode == "Constructed")
+				{
+					strategy = remoteAccountSyncItem.ConstructedStrategyName;
+				}
+				else
+				{
+					strategy = (remoteAccountSyncItem.RunMode.StartsWith("Arena", StringComparison.Ordinal) ? remoteAccountSyncItem.ArenaStrategyName : remoteAccountSyncItem.StrategyName);
+				}
+				item.CompletionSnapshot = new GoldStudioCompletionSnapshot
+				{
+					ConfigurationRevision = revision,
+					CapturedAtUtc = DateTime.UtcNow,
+					Gold = snapshot.Gold,
+					Level = snapshot.CurrentLevel,
+					Dust = snapshot.TotalDust,
+					ArenaTickets = snapshot.ArenaTickets,
+					CardPackCount = snapshot.CardPackCount.Value,
+					UndergroundArenaUnlocked = ((accountProgressSummary?.UndergroundArenaUnlocked ?? false) ? new bool?(true) : snapshot.UndergroundArenaUnlocked),
+					StandardRank = FormatCompactRank(snapshot.StandardRank),
+					WildRank = FormatCompactRank(snapshot.WildRank),
+					StandardRankLevel = GoldStudioRankLevel(snapshot.StandardRank),
+					WildRankLevel = GoldStudioRankLevel(snapshot.WildRank),
+					BattlegroundsRating = snapshot.BattlegroundsRating,
+					TotalRuntimeSeconds = (accountProgressSummary?.TotalRuntimeSeconds ?? 0),
+					Mode = ((remoteAccountSyncItem.RunMode == "Constructed") ? ("Constructed:" + remoteAccountSyncItem.ConstructedFormat) : remoteAccountSyncItem.RunMode),
+					StrategyKey = strategy,
+					Strategy = (source.FirstOrDefault((RemoteSelectOption s) => s.Value == strategy)?.Label ?? strategy),
+					Deck = remoteAccountSyncItem.ConstructedDeckName,
+					AutoRunEnabled = remoteAccountSyncItem.AutoRunEnabled,
+					AccountExpiresAtUtc = remoteAccountSyncItem.AccountExpiresAtUtc
+				};
+				item.Gold = snapshot.Gold;
+				if (!item.CompletionSnapshot.IsComplete)
+				{
+					item.CompletionSnapshot = null;
+					review.Reason = "最终段位或配置字段未通过完整性校验";
+					break;
+				}
+				item.Error = "最终账号数据已复核，等待云端保存并确认完成。";
+				try
+				{
+					SaveGoldStudioCompletionState(account, item);
+				}
+				catch
+				{
+					item.CompletionSnapshot = null;
+					throw;
+				}
+				_studioSyncClient.RequestGoldStudioSync();
+				LogStudioReview(account, $"最终数据已复核，金币={snapshot.Gold} 门票={snapshot.ArenaTickets} 卡包={snapshot.CardPackCount} 地下解锁={snapshot.UndergroundArenaUnlocked}，等待云端确认后下机。");
+				break;
 			}
-			previous = hearthstoneAccountDetailsSnapshot;
-			if (attempt < 3)
+			item.Error = "最终数据复核中，" + review.Reason + "。";
+			LogStudioReview(account, $"第{attempt + 1}次复核，{review.Reason}。");
+			if (attempt < 8)
 			{
-				await Task.Delay(TimeSpan.FromSeconds(2.0), ct);
+				await Task.Delay(TimeSpan.FromSeconds((attempt < 3) ? 2 : 4), ct);
 			}
 		}
-		item.Error = "最终账号数据尚未全部就绪，保留炉石等待下次复核。";
-		AppendLogThreadSafe($"[{DateTime.Now:HH:mm:ss}] [工作室] 最终数据未完整或仍在变化；accountId={account.Id}，暂不标记完成。");
 	}
 
 	private void SaveGoldStudioCompletionState(LoginCredential account, GoldStudioLocalItem item)
@@ -18740,7 +19954,8 @@ public class Form1 : Form
 
 	private string GetGameUpdateRoot(LoginCredential account)
 	{
-		return NormalizeHearthstoneRoot(string.IsNullOrWhiteSpace(account.HearthstonePath) ? _hearthstoneRoot : account.HearthstonePath);
+		return GetHearthstonePathOverride()
+			?? NormalizeHearthstoneRoot(string.IsNullOrWhiteSpace(account.HearthstonePath) ? _hearthstoneRoot : account.HearthstonePath);
 	}
 
 	private async Task StartAccountWithGameUpdateAsync(LoginCredential account, bool startBot, string source, bool ignoreScheduleWindow, CancellationToken cancellationToken)
@@ -19233,14 +20448,7 @@ public class Form1 : Form
 
 	private async Task TryContinueLoginLegalChallengeAsync(LoginCredential account, BridgeInstanceInfo bridge, CancellationToken cancellationToken)
 	{
-		bool flag = bridge.LoginLegalPopupId == 0 || bridge.GameUpdateRequired;
-		if (!flag)
-		{
-			string tokenCaptureState = bridge.TokenCaptureState;
-			bool flag2 = ((tokenCaptureState == "ready" || tokenCaptureState == "waiting-launch-token") ? true : false);
-			flag = !flag2;
-		}
-		if (!flag)
+		if (bridge.LoginLegalPopupId != 0 && !bridge.GameUpdateRequired && !bridge.DuplicateLoginDetected && bridge.NativeLoginState == "native")
 		{
 			BridgeResponse bridgeResponse = await new UnityBridgeClient(GetPipeName(account.Id)).SendAsync("continueLoginLegalChallenge", new
 			{
@@ -21084,9 +22292,31 @@ public class Form1 : Form
 			MaxLength = 8,
 			PlaceholderText = "HH:mm"
 		};
+		_weeklyRestartCheckBox = CreateCheckBox("每周重启电脑（全局，零点）");
+		_weeklyRestartCheckBox.Name = "WeeklyRestartCheckBox";
+		_weeklyRestartDay = new ComboBox
+		{
+			Name = "WeeklyRestartDay",
+			Width = 100,
+			DropDownStyle = ComboBoxStyle.DropDownList
+		};
+		_weeklyRestartDay.Items.AddRange(new object[7] { "周一", "周二", "周三", "周四", "周五", "周六", "周日" });
+		_weeklyRestartDay.SelectedIndex = 0;
 		_dailyRestartCheckBox.CheckedChanged += (object? _, EventArgs _) =>
 		{
 			_dailyRestartTime.Enabled = _dailyRestartCheckBox.Checked;
+			if (_dailyRestartCheckBox.Checked)
+			{
+				_weeklyRestartCheckBox.Checked = false;
+			}
+		};
+		_weeklyRestartCheckBox.CheckedChanged += (object? _, EventArgs _) =>
+		{
+			_weeklyRestartDay.Enabled = _weeklyRestartCheckBox.Checked;
+			if (_weeklyRestartCheckBox.Checked)
+			{
+				_dailyRestartCheckBox.Checked = false;
+			}
 		};
 		_dailyShutdownCheckBox.CheckedChanged += (object? _, EventArgs _) =>
 		{
@@ -21104,13 +22334,19 @@ public class Form1 : Form
 		};
 		flowLayoutPanel.Controls.Add(UiLayout.Inline(_closeToTrayCheckBox));
 		flowLayoutPanel.Controls.Add(UiLayout.Inline(_dailyRestartCheckBox, _dailyRestartTime));
+		flowLayoutPanel.Controls.Add(UiLayout.WrappingInline(_weeklyRestartCheckBox, _weeklyRestartDay));
 		flowLayoutPanel.Controls.Add(UiLayout.Inline(_dailyShutdownCheckBox, _dailyShutdownTime));
 		Control[] array = new Control[4] { _dailyRestartCheckBox, _dailyRestartTime, _dailyShutdownCheckBox, _dailyShutdownTime };
 		foreach (Control control in array)
 		{
 			uiToolTip.SetToolTip(control, "默认关闭，开启必须填写电脑本地时间。到点不再续排，等全部受管账号完成本局及结算后执行；软件未运行时不补执行。保存后生效。");
 		}
-		uiToolTip.SetToolTip(_closeToTrayCheckBox, "默认开启。点击右上角关闭后继续后台运行；双击托盘图标恢复，右键可退出。保存后生效。");
+		Control[] weeklyControls = new Control[2] { _weeklyRestartCheckBox, _weeklyRestartDay };
+		foreach (Control control2 in weeklyControls)
+		{
+			uiToolTip.SetToolTip(control2, "与每日重启二选一。每周所选日期本地时间00:00停止续排，等待全部账号完成本局和结算后重启；软件未运行时不补执行。保存后生效。");
+		}
+		uiToolTip.SetToolTip(_closeToTrayCheckBox, "默认关闭，点击右上角关闭会退出程序。开启后会留在托盘运行，双击图标恢复，右键可退出。保存后生效。");
 		return flowLayoutPanel;
 	}
 
@@ -21122,6 +22358,9 @@ public class Form1 : Form
 		_dailyRestartTime.Text = settings.DailyRestartTime;
 		_dailyShutdownTime.Text = settings.DailyShutdownTime;
 		_dailyRestartTime.Enabled = settings.EnableDailyRestart;
+		_weeklyRestartCheckBox.Checked = settings.EnableWeeklyRestart;
+		_weeklyRestartDay.SelectedIndex = (Enum.IsDefined(settings.WeeklyRestartDay) ? ((int)(settings.WeeklyRestartDay + 6) % 7) : 0);
+		_weeklyRestartDay.Enabled = settings.EnableWeeklyRestart;
 		_dailyShutdownTime.Enabled = settings.EnableDailyShutdown;
 		ConfigurePowerSettings(settings);
 	}
@@ -21133,6 +22372,107 @@ public class Form1 : Form
 		{
 			_pendingPowerAction = null;
 			AppendLog("定时电源设置已更改，已取消尚未执行的重启或关机。");
+		}
+	}
+
+	private Control BuildGlobalHearthstonePathControl()
+	{
+		_globalHearthstonePathEnabled = CreateCheckBox("全局炉石安装目录（默认关闭）");
+		_globalHearthstonePathEnabled.Name = "GlobalHearthstonePathEnabled";
+		_globalHearthstonePath = new TextBox
+		{
+			Name = "GlobalHearthstonePath",
+			ReadOnly = true,
+			Width = 300,
+			PlaceholderText = "请选择炉石安装目录",
+			Enabled = false
+		};
+		_browseGlobalHearthstonePath = new Button
+		{
+			Name = "BrowseGlobalHearthstonePath",
+			Text = "选择安装目录",
+			AutoSize = true,
+			Enabled = false
+		};
+		_globalHearthstonePathEnabled.CheckedChanged += (object? _, EventArgs _) =>
+		{
+			TextBox globalHearthstonePath = _globalHearthstonePath;
+			bool enabled = (_browseGlobalHearthstonePath.Enabled = _globalHearthstonePathEnabled.Checked);
+			globalHearthstonePath.Enabled = enabled;
+		};
+		_browseGlobalHearthstonePath.Click += (object? _, EventArgs _) =>
+		{
+			using FolderBrowserDialog folderBrowserDialog = new FolderBrowserDialog
+			{
+				Description = "选择炉石安装目录（包含 Hearthstone.exe 的文件夹）",
+				UseDescriptionForTitle = true,
+				ShowNewFolderButton = false,
+				SelectedPath = (string.IsNullOrWhiteSpace(_globalHearthstonePath.Text) ? _hearthstoneRoot : _globalHearthstonePath.Text)
+			};
+			if (folderBrowserDialog.ShowDialog(this) == DialogResult.OK)
+			{
+				if (!File.Exists(Path.Combine(folderBrowserDialog.SelectedPath, "Hearthstone.exe")))
+				{
+					MessageBox.Show(this, "此目录未找到 Hearthstone.exe，请选择炉石的安装目录。", "炉石安装目录", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
+				}
+				else
+				{
+					_globalHearthstonePath.Text = folderBrowserDialog.SelectedPath;
+				}
+			}
+		};
+		FlowLayoutPanel flowLayoutPanel = new FlowLayoutPanel
+		{
+			Name = "GlobalHearthstonePathLayout",
+			AutoSize = true,
+			AutoSizeMode = AutoSizeMode.GrowAndShrink,
+			Dock = DockStyle.Top,
+			WrapContents = true
+		};
+		flowLayoutPanel.Controls.AddRange(new Control[3] { _globalHearthstonePathEnabled, _globalHearthstonePath, _browseGlobalHearthstonePath });
+		foreach (Control control in flowLayoutPanel.Controls)
+		{
+			uiToolTip.SetToolTip(control, "开启并保存后，所有账号下次启动或更新炉石时优先使用此目录。");
+		}
+		return flowLayoutPanel;
+	}
+
+	private static void ValidateGlobalHearthstonePath(BotSettings settings)
+	{
+		if (settings.UseGlobalHearthstonePath && (string.IsNullOrWhiteSpace(settings.GlobalHearthstonePath) || !File.Exists(Path.Combine(NormalizeHearthstoneRoot(settings.GlobalHearthstonePath), "Hearthstone.exe"))))
+		{
+			throw new ArgumentException("已启用全局炉石安装目录，请先选择包含 Hearthstone.exe 的安装文件夹。");
+		}
+	}
+
+	private string? GetHearthstonePathOverride()
+	{
+		BotSettings settings = LoadSettings();
+		if (!settings.UseGlobalHearthstonePath || string.IsNullOrWhiteSpace(settings.GlobalHearthstonePath))
+		{
+			return null;
+		}
+		return NormalizeHearthstoneRoot(settings.GlobalHearthstonePath);
+	}
+
+	private BotSettings PreserveSavedLaunchPathIfIncomplete(BotSettings settings)
+	{
+		if (!settings.UseGlobalHearthstonePath || !string.IsNullOrWhiteSpace(settings.GlobalHearthstonePath))
+		{
+			return settings;
+		}
+		try
+		{
+			BotSettings botSettings = LoadSettings();
+			return settings with
+			{
+				UseGlobalHearthstonePath = botSettings.UseGlobalHearthstonePath,
+				GlobalHearthstonePath = botSettings.GlobalHearthstonePath
+			};
+		}
+		catch
+		{
+			return settings;
 		}
 	}
 
@@ -21155,6 +22495,7 @@ public class Form1 : Form
 				botSettings = botSettings with
 				{
 					EnableDailyRestart = false,
+					EnableWeeklyRestart = false,
 					EnableDailyShutdown = false
 				};
 			}
@@ -21162,6 +22503,8 @@ public class Form1 : Form
 			{
 				EnableDailyRestart = botSettings.EnableDailyRestart,
 				DailyRestartTime = botSettings.DailyRestartTime,
+				EnableWeeklyRestart = botSettings.EnableWeeklyRestart,
+				WeeklyRestartDay = botSettings.WeeklyRestartDay,
 				EnableDailyShutdown = botSettings.EnableDailyShutdown,
 				DailyShutdownTime = botSettings.DailyShutdownTime
 			};
@@ -21304,7 +22647,7 @@ public class Form1 : Form
 			if (dailyPowerAction.HasValue && (_pendingPowerAction == null || dailyPowerAction == DailyPowerAction.Shutdown))
 			{
 				_pendingPowerAction = ((dailyPowerAction == DailyPowerAction.Restart) ? "重启" : "关机");
-				AppendLog("每日" + _pendingPowerAction + "时间已到：停止续排，等待全部账号本局及结算结束。可在运行设置关闭此项并保存以取消。");
+				AppendLog("定时" + _pendingPowerAction + "时间已到：停止续排，等待全部账号本局及结算结束。可在运行设置关闭此项并保存以取消。");
 			}
 			foreach (string key in _stopAfterCurrentGames.Keys)
 			{
@@ -21385,7 +22728,7 @@ public class Form1 : Form
 		}
 		catch (Exception ex)
 		{
-			AppendLog("定时电源操作失败，今日不再重试：" + ex.Message);
+			AppendLog("定时电源操作失败，本次不再重试：" + ex.Message);
 			_pendingPowerAction = null;
 			return true;
 		}
@@ -21430,7 +22773,7 @@ public class Form1 : Form
 		{
 			await _studioSyncClient.InitializeAsync(_localSession);
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (!MemoryFailure.Is(ex))
 		{
 			AppendLogThreadSafe("[工作室同步] 初始化失败：" + ex.Message);
 		}
@@ -21561,6 +22904,8 @@ public class Form1 : Form
 					dust = (((object)remoteProgressFromGrid != null && remoteProgressFromGrid.DustAvailable) ? new long?(remoteProgressFromGrid.TotalDust) : ((long?)null)),
 					arenaTickets = (((object)remoteProgressFromGrid != null && remoteProgressFromGrid.ArenaTicketsAvailable) ? new long?(remoteProgressFromGrid.ArenaTickets) : ((long?)null)),
 					cardPackCount = remoteProgressFromGrid?.CardPackCount,
+					collectionEnabled = TracksCollection(loginCredential.Id),
+					expansionCollection = ((flag && TracksCollection(loginCredential.Id) && _collectionSuccess.GetValueOrDefault(loginCredential.Id) == session.Client) ? remoteProgressFromGrid?.ExpansionCollection : null),
 					undergroundArenaUnlocked = remoteProgressFromGrid?.UndergroundArenaUnlocked,
 					standardRank = ((remoteProgressFromGrid == null) ? "" : FormatCompactRank(remoteProgressFromGrid.StandardRank)),
 					wildRank = ((remoteProgressFromGrid == null) ? "" : FormatCompactRank(remoteProgressFromGrid.WildRank)),
@@ -21859,6 +23204,47 @@ public class Form1 : Form
 		return null;
 	}
 
+	private Control BuildCollectionSettings()
+	{
+		runtimeKeepFriendlyCheckBox = CreateCheckBox("不换友谊赛");
+		runtimeCollectionCheckBox = CreateCheckBox("统计当前版本卡牌收藏进度");
+		runtimeKeepFriendlyCheckBox.Name = "KeepFriendlyChallengeQuest";
+		runtimeCollectionCheckBox.Name = "TrackExpansionCollection";
+		uiToolTip.SetToolTip(runtimeKeepFriendlyCheckBox, "启用自动做任务时生效，保留友谊赛和观战好友获胜任务，其他任务照常切换。");
+		uiToolTip.SetToolTip(runtimeCollectionCheckBox, "登录后统计已上线的最新扩展和配套迷你系列，同名卡只计一次。可在账号详情刷新。");
+		CheckBox[] array = new CheckBox[2] { runtimeKeepFriendlyCheckBox, runtimeCollectionCheckBox };
+		foreach (CheckBox obj in array)
+		{
+			obj.Dock = DockStyle.None;
+			obj.Click += RuntimeRewardSettingChanged;
+		}
+		return UiLayout.WrappingInline(runtimeKeepFriendlyCheckBox, runtimeCollectionCheckBox);
+	}
+
+	private void UpdateCollectionSettingsControls(BotSettings settings)
+	{
+		runtimeKeepFriendlyCheckBox.Checked = settings.KeepFriendlyChallengeQuest;
+		runtimeCollectionCheckBox.Checked = settings.TrackExpansionCollection;
+	}
+
+	private Control BuildJourneyControls()
+	{
+		runtimeJourneyCheckBox = CreateCheckBox("旅途任务完成后自动继续（全局，默认关闭）");
+		runtimeJourneyCheckBox.Name = "RuntimeJourneyCheckBox";
+		uiToolTip.SetToolTip(runtimeJourneyCheckBox, "每局匹配前，在成就和活动奖励检查后静默继续已完成的旅途；分支选择第一项。失败或超过20秒跳过，不影响对局。所有账号共用。");
+		runtimeJourneyCheckBox.Click += (object? _, EventArgs _) =>
+		{
+			if (!_loadingSettingsIntoUi)
+			{
+				BotSettings botSettings = ReadSettingsFromUi();
+				SaveSettings(botSettings);
+				ApplyRewardSettingsToRunningAccounts(botSettings);
+				AppendLog($"[{DateTime.Now:HH:mm:ss}] 旅途任务完成后自动继续已{(botSettings.AutoContinueJourney ? "启用" : "关闭")}，下次开始匹配前生效；分支选择第一项。");
+			}
+		};
+		return runtimeJourneyCheckBox;
+	}
+
 	private Control BuildAccountRewardControls()
 	{
 		runtimeRewardTrackCheckBox = CreateCheckBox("自动领取通行证");
@@ -21892,6 +23278,20 @@ public class Form1 : Form
 					AutoClaimRewardTrack = runtimeRewardTrackCheckBox.Checked
 				};
 			}
+			else if (sender == runtimeCollectionCheckBox)
+			{
+				botSettings = botSettings with
+				{
+					TrackExpansionCollection = runtimeCollectionCheckBox.Checked
+				};
+			}
+			else if (sender == runtimeKeepFriendlyCheckBox)
+			{
+				botSettings = botSettings with
+				{
+					KeepFriendlyChallengeQuest = runtimeKeepFriendlyCheckBox.Checked
+				};
+			}
 			else
 			{
 				autoClaimAchievementsCheckBox.Checked = runtimeAchievementsCheckBox.Checked;
@@ -21905,13 +23305,34 @@ public class Form1 : Form
 		{
 			string runtimeSettingsEditingAccountId = _runtimeSettingsEditingAccountId;
 			AccountModeRuntimeSettings accountModeRuntimeSettings = botSettings.AccountModeSettings.GetValueOrDefault(runtimeSettingsEditingAccountId) ?? AccountModeRuntimeSettings.FromBotSettings(botSettings);
-			accountModeRuntimeSettings = ((sender == runtimeRewardTrackCheckBox) ? accountModeRuntimeSettings with
+			if (sender == runtimeRewardTrackCheckBox)
 			{
-				AutoClaimRewardTrack = runtimeRewardTrackCheckBox.Checked
-			} : accountModeRuntimeSettings with
+				accountModeRuntimeSettings = accountModeRuntimeSettings with
+				{
+					AutoClaimRewardTrack = runtimeRewardTrackCheckBox.Checked
+				};
+			}
+			else if (sender == runtimeCollectionCheckBox)
 			{
-				AutoClaimAchievements = runtimeAchievementsCheckBox.Checked
-			});
+				accountModeRuntimeSettings = accountModeRuntimeSettings with
+				{
+					TrackExpansionCollection = runtimeCollectionCheckBox.Checked
+				};
+			}
+			else if (sender == runtimeKeepFriendlyCheckBox)
+			{
+				accountModeRuntimeSettings = accountModeRuntimeSettings with
+				{
+					KeepFriendlyChallengeQuest = runtimeKeepFriendlyCheckBox.Checked
+				};
+			}
+			else
+			{
+				accountModeRuntimeSettings = accountModeRuntimeSettings with
+				{
+					AutoClaimAchievements = runtimeAchievementsCheckBox.Checked
+				};
+			}
 			botSettings = botSettings with
 			{
 				AccountModeSettings = AccountModeRuntimeSettingsResolver.SetAccount(botSettings.AccountModeSettings, runtimeSettingsEditingAccountId, accountModeRuntimeSettings)
@@ -21928,16 +23349,19 @@ public class Form1 : Form
 			foreach (BotAccountSession value in _botSessions.Values)
 			{
 				BotSettings botSettings = AccountModeRuntimeSettingsResolver.Resolve(settings, value.AccountId);
+				value.QuestCoordinator.SetKeepFriendlyChallenge(botSettings.KeepFriendlyChallengeQuest);
 				if (value.Runner is BotRunner botRunner)
 				{
 					botRunner.SetAutoClaimAchievementsEnabled(botSettings.AutoClaimAchievements);
 					botRunner.SetAutoClaimRewardTrackEnabled(botSettings.AutoClaimRewardTrack);
+					botRunner.SetAutoContinueJourneyEnabled(settings.AutoContinueJourney);
 				}
 			}
 		}
 		BotSettings botSettings2 = AccountModeRuntimeSettingsResolver.Resolve(settings, _runtimeSettingsEditingAccountId);
 		runtimeRewardTrackCheckBox.Checked = botSettings2.AutoClaimRewardTrack;
 		runtimeAchievementsCheckBox.Checked = botSettings2.AutoClaimAchievements;
+		UpdateCollectionSettingsControls(botSettings2);
 	}
 
 	private static string AccountConsoleProfileKey(LoginCredential account)
@@ -22611,7 +24035,7 @@ public class Form1 : Form
 		return false;
 	}
 
-	private Task<bool> RequestRecoveryOnUiAsync(AccountRecoveryRequest request)
+	private Task<bool> RequestRecoveryOnUiAsync(AccountRecoveryRequest request, BotAccountSession? requestingSession = null)
 	{
 		TaskCompletionSource<bool> completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 		RunOnUi(async () =>
@@ -22619,7 +24043,9 @@ public class Form1 : Form
 			try
 			{
 				TaskCompletionSource<bool> taskCompletionSource = completion;
-				taskCompletionSource.TrySetResult(await RecoverAccountAsync(request));
+				taskCompletionSource.TrySetResult(!_shutdownCloseInProgress
+					&& (requestingSession == null || !requestingSession.Cancellation.IsCancellationRequested)
+					&& await RecoverAccountAsync(request));
 			}
 			catch
 			{
@@ -22902,7 +24328,7 @@ public class Form1 : Form
 		bool recovered = false;
 		try
 		{
-			recovered = await RequestRecoveryOnUiAsync(CreateAccountRecoveryRequest(requestingSession, "账号脚本请求自动恢复: " + status));
+			recovered = await RequestRecoveryOnUiAsync(CreateAccountRecoveryRequest(requestingSession, "账号脚本请求自动恢复: " + status), requestingSession);
 		}
 		catch
 		{
@@ -22927,11 +24353,19 @@ public class Form1 : Form
 
 	private void StartWatchdog(LoginCredential account, BotSettings settings, BotAccountSession session)
 	{
-		// 独立监控进程已移除；保留方法签名以兼容现有调用点。
-		_ = settings;
-		WatchdogHeartbeatStore.Delete(account.Id);
-		session.WatchdogProcess = null;
-		session.WatchdogRestartPending = false;
+		StopWatchdog(account.Id, deleteHeartbeat: true);
+		if (!settings.EnableWatchdog)
+			return;
+		WriteInitialHeartbeat(account, session);
+		var start = new ProcessStartInfo(RuntimeImageLauncher.CanonicalExecutablePath)
+		{
+			UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
+			WorkingDirectory = AppContext.BaseDirectory,
+			ArgumentList = { "--watchdog", account.Id, session.SessionId, Environment.ProcessId.ToString(),
+				settings.WatchdogHeartbeatTimeoutSeconds.ToString(), settings.WatchdogRepeatedLoopLimit.ToString() }
+		};
+		session.WatchdogProcess = Process.Start(start) ?? throw new InvalidOperationException("独立监控进程启动失败");
+		AppendLog($"[Watchdog] {GetLogAccount(account)} 独立监控已启动 PID={session.WatchdogProcess.Id}。");
 	}
 
 	private void StopWatchdog(string accountId, bool deleteHeartbeat = true)
@@ -22946,12 +24380,13 @@ public class Form1 : Form
 			Process process = session?.WatchdogProcess;
 			if (process != null && !process.HasExited)
 			{
-				process.Kill(entireProcessTree: true);
+				process.Kill();
 				process.WaitForExit(3000);
 			}
 		}
-		catch
+		catch (InvalidOperationException ex)
 		{
+			AppendLogThreadSafe($"[Watchdog] 监控进程已退出：{ex.Message}");
 		}
 		finally
 		{

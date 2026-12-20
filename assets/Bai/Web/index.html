@@ -147,12 +147,13 @@
       <button class="el-button el-button--danger is-plain" data-action="delete"><svg class="icon"><use href="#i-trash"/></svg>删除账号</button>
       <button class="el-button tool-repair" data-action="repair"><svg class="icon"><use href="#i-wrench"/></svg>一键修复脚本</button>
       <button class="el-button tool-arrange" data-action="arrange"><svg class="icon"><use href="#i-split"/></svg>最小化排列窗口</button>
-      <button class="el-button tool-import" data-action="import" title="导入 token 或完整账号备份"><svg class="icon"><use href="#i-up"/></svg>导入 token</button>
-      <button class="el-button tool-tokens" data-action="tokens"><svg class="icon"><use href="#i-token"/></svg>查看 token</button>
+      <button class="el-button tool-import" data-action="import" title="导入账号文本或完整 JSON 备份"><svg class="icon"><use href="#i-up"/></svg>导入账号</button>
+      <button class="el-button tool-tokens" data-action="tokens" title="复制简洁版账号文本或完整配置"><svg class="icon"><use href="#i-token"/></svg>导出账号</button>
       <div class="tools-wrap">
         <button class="el-button" id="toolsBtn"><svg class="icon"><use href="#i-wrench"/></svg>更多工具<svg class="icon filled" style="font-size:12px"><use href="#i-caret-d"/></svg></button>
         <div class="tools-menu" id="toolsMenu"></div>
       </div>
+      <div id="consoleQuickOptions" role="group" aria-label="常用运行选项"></div>
       <div class="spacer"></div>
       <div class="tools-wrap">
         <button class="el-button" id="optsBtn"><svg class="icon"><use href="#i-sliders"/></svg>运行选项<svg class="icon filled" style="font-size:12px"><use href="#i-caret-d"/></svg></button>

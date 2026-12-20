@@ -251,6 +251,19 @@ public sealed class NeteaseBoxRecommendationSource : INeteaseBoxRecommendationSo
 
 	public async Task InitializeAsync(int hearthstoneProcessId, CancellationToken cancellationToken)
 	{
+		await _scanGate.WaitAsync(cancellationToken);
+		try
+		{
+			await InitializeCoreAsync(hearthstoneProcessId, cancellationToken);
+		}
+		finally
+		{
+			_scanGate.Release();
+		}
+	}
+
+	private async Task InitializeCoreAsync(int hearthstoneProcessId, CancellationToken cancellationToken)
+	{
 		if (!OperatingSystem.IsWindows())
 		{
 			throw new InvalidOperationException("最强AI策略仅支持 Windows。");

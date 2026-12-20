@@ -90,6 +90,28 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 		public Dictionary<string, JsonElement> ExtensionData { get; set; } = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
 	}
 
+	internal sealed record CountdownStation(string MatchId, int Turn, int Packet, int[] Order, bool Moved, bool Resumed = false)
+	{
+		public bool Matches(BattlegroundsGameState state)
+		{
+			if (state.MatchId == MatchId && state.Turn == Turn)
+			{
+				return state.Phase == BattlegroundsPhase.Recruit;
+			}
+			return false;
+		}
+
+		public bool Ready(BattlegroundsGameState state)
+		{
+			int num = ReadStateInt(state, "unity.optionsPacketId", 0);
+			if (Matches(state) && !Resumed && Order.Length > 1 && ReadStateDouble(state, "unity.turnTimerRemainingSec", -1.0) > 2.0 && state.DiscoverOptions.Count == 0 && !ReadStateBool(state, "unity.hasChoicePrompt") && num > 0 && (Moved ? (num > Packet) : (num >= Packet)))
+			{
+				return state.Board.Select((BattlegroundsEntity c) => ParseId(c.EntityId)).SequenceEqual(Order);
+			}
+			return false;
+		}
+	}
+
 	private const string SubstepEndpointPath = "/hs/predict/zq_substep";
 
 	private const string RearrangeEndpointPath = "/hs/predict/zq_rearrange";
@@ -276,12 +298,12 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 
 	private bool _freshSessionRecoveryRetryScheduled;
 
-	private static readonly string[] NativeBoxCardTags = new string[34]
+	private static readonly string[] NativeBoxCardTags = new string[36]
 	{
 		"FROZEN", "DORMANT", "DARKMOON_TICKET", "TRIGGER_VISUAL", "TAG_SCRIPT_DATA_NUM_1", "TAG_SCRIPT_DATA_NUM_2", "TAG_SCRIPT_DATA_NUM_3", "TAG_SCRIPT_DATA_NUM_4", "BACON_COSTS_HEALTH_TO_BUY", "DIVINE_SHIELD",
 		"DEATHRATTLE", "TAUNT", "REBORN", "POISONOUS", "WINDFURY", "OVERKILL", "FRENZY", "BATTLECRY", "AVENGE", "SPELLCRAFT",
-		"VENOMOUS", "STEALTH", "SHIFTING_SPELL", "BACON_RALLY", "BACON_BOUNTY", "BACON_TIMEWARPED", "IMMOLATING", "HAS_DARK_GIFT", "END_OF_TURN_TRIGGER", "INTERACTABLE_OBJECT",
-		"INTERACTABLE_OBJECT_COST", "4421", "CHOOSE_ONE", "CHOOSE_BOTH"
+		"VENOMOUS", "STEALTH", "SHIFTING_SPELL", "BACON_RALLY", "BACON_BOUNTY", "BACON_MISSION", "KEYWORD_RESILIENT", "BACON_TIMEWARPED", "IMMOLATING", "HAS_DARK_GIFT",
+		"END_OF_TURN_TRIGGER", "INTERACTABLE_OBJECT", "INTERACTABLE_OBJECT_COST", "4421", "CHOOSE_ONE", "CHOOSE_BOTH"
 	};
 
 	private static readonly IReadOnlyDictionary<string, string[]> NativeBoxPlayerEnchantments = new Dictionary<string, string[]>(StringComparer.Ordinal)
@@ -315,6 +337,14 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 	private int _nativeGoldRecoveryTurn;
 
 	private int _nativeGoldRecoveryPacket;
+
+	private int _nativeGoldRecheckPacket;
+
+	private string[]? _nativeShopBeforeRecovery;
+
+	private const double PostStationReserveSeconds = 2.0;
+
+	private CountdownStation? _nativeCountdownStation;
 
 	private int _nativeSentTurn;
 
@@ -436,6 +466,7 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 		lock (_sync)
 		{
 			_runtimeProcessId = context.HearthstoneProcessId;
+			_nativeCountdownStation = null;
 			_runtimeAccountIdentity = (string.IsNullOrWhiteSpace(context.AccountIdentity) ? $"pid:{context.HearthstoneProcessId}" : context.AccountIdentity.Trim());
 			_confirmedRearrangementContinuationKey = "";
 		}
@@ -443,6 +474,18 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 
 	internal void AttachSameSceneBoxPredictorTap(int hsAngProcessId)
 	{
+		if (!NeteaseDirectProfileBootstrapper.SupportsPredictorExchangeTap)
+		{
+			lock (_sync)
+			{
+				_boxPredictorExchangeTap?.Dispose();
+				_boxPredictorExchangeTap = null;
+				_boxPredictorExchanges.Clear();
+				Interlocked.Increment(ref _boxPredictorExchangeRevision);
+			}
+			Log?.Invoke("超强AI2.0 当前为无注入模式，未启用盒子原包监听；同账号盒子仍保留备用结果读取通道。");
+			return;
+		}
 		NeteaseDirectProfileBootstrapper neteaseDirectProfileBootstrapper = new NeteaseDirectProfileBootstrapper();
 		neteaseDirectProfileBootstrapper.Log += (string message) =>
 		{
@@ -605,6 +648,22 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 			}
 			string text = ComputeFingerprint(state, expectedTurn);
 			_lastReadUsedPipelineContinuation = false;
+			CountdownStation nativeCountdownStation = _nativeCountdownStation;
+			if ((object)nativeCountdownStation != null && nativeCountdownStation.Matches(state))
+			{
+				if (!nativeCountdownStation.Resumed)
+				{
+					if (!nativeCountdownStation.Ready(state))
+					{
+						return Task.FromResult(ReadLastCompletedOrEmpty(expectedTurn));
+					}
+					ResumeAfterStationLocked(nativeCountdownStation);
+				}
+				else if (!(ReadStateDouble(state, "unity.turnTimerRemainingSec", -1.0) > 2.0))
+				{
+					return Task.FromResult(EmptyRead());
+				}
+			}
 			if (_pipelineContinuationEligible && (object)_lastCompletedRead != null && _lastCompletedExpectedTurn == expectedTurn && CanContinueAcceptedPipelineLocked(state, expectedTurn, text))
 			{
 				_lastReadUsedPipelineContinuation = true;
@@ -743,6 +802,11 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 			}
 			else if (text == "refresh")
 			{
+				Ai3BattlegroundsStateSource native = _native;
+				if (native != null && !native.IncludesDuos && _nativeGoldRecoveryTurn == num && _nativeGoldRecoveryPacket == ReadStateInt(state, "unity.optionsPacketId", 0))
+				{
+					_nativeShopBeforeRecovery = state.Shop.Select((BattlegroundsEntity card) => card.EntityId).ToArray();
+				}
 				_lastSuccessfulShopToggleTurn = 0;
 				EnsureRecruitShopTrackingLocked(state.Turn);
 				_minimumShopMinionCountAfterRefresh = ((_native != null) ? _lastStableShopMinionCount : Math.Max(_lastStableShopMinionCount, CountCurrentNativeShopMinions(state)));
@@ -866,15 +930,19 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 	private async Task<NeteaseBoxBattlegroundsReadResult> RequestCoreAsync(BattlegroundsGameState state, int expectedTurn, string fingerprint, CancellationToken cancellationToken)
 	{
 		NeteaseDirectRequestProfile profile = _profile ?? throw new InvalidOperationException("超强AI2.0 直连源尚未初始化。");
+		long requestStarted = Stopwatch.GetTimestamp();
 		BattlegroundsPhase phase = state.Phase;
 		if ((phase != BattlegroundsPhase.Recruit && phase != BattlegroundsPhase.Discover) || 1 == 0)
 		{
 			return new NeteaseBoxBattlegroundsReadResult(Array.Empty<NeteaseBoxRecommendationObservation>(), Array.Empty<NeteaseBoxBattlegroundsRearrangeObservation>(), Volatile.Read(in _revision));
 		}
 		bool finalRearrangementDue;
+		bool afterStation;
 		lock (_sync)
 		{
 			finalRearrangementDue = IsFinalRearrangementDueLocked(state, expectedTurn);
+			CountdownStation nativeCountdownStation = _nativeCountdownStation;
+			afterStation = (object)nativeCountdownStation != null && nativeCountdownStation.Resumed && nativeCountdownStation.Matches(state);
 		}
 		if (!TryReleaseExecutedActionSynchronization(state, out string waitReason))
 		{
@@ -923,6 +991,10 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 		{
 			requestObject = BuildRequest(state, expectedTurn, snapshot, profile);
 		}
+		if (afterStation && !projectionState.Board.Select((BattlegroundsEntity c) => c.EntityId).SequenceEqual(state.Board.Select((BattlegroundsEntity c) => c.EntityId)))
+		{
+			return ReadDeferredScene(expectedTurn, fingerprint);
+		}
 		int minimumShopMinionCountAfterRefresh;
 		lock (_sync)
 		{
@@ -962,217 +1034,292 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 		DateTimeOffset started = DateTimeOffset.UtcNow;
 		byte[] compressed = NeteaseZlibCodec.Compress(json);
 		NeteaseDirectBattlegroundsRequestBinding binding = CreateRequestBinding(state, expectedTurn, fingerprint, payloadFingerprint, requestObject);
-		if (IsFinalCountdown(state))
+		if (IsFinalCountdown(state) && !afterStation)
 		{
 			return await RequestFinalRearrangementOnlyAsync(profile, state, expectedTurn, fingerprint, payloadFingerprint, snapshot, requestObject, binding, json, compressed, started, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 		}
-		using CancellationTokenSource requestBudget = CreateRequestBudget(state, cancellationToken);
-		bool recoveredFromHotStandby = false;
-		bool flag2;
-		lock (_sync)
+		double postStationBudget = ReadStateDouble(state, "unity.turnTimerRemainingSec", -1.0) - 2.0;
+		if (afterStation)
 		{
-			flag2 = _freshSessionRecoveryRetryScheduled && DateTimeOffset.UtcNow >= _freshSessionRecoveryRetryNotBeforeUtc && string.Equals(_freshSessionRecoveryPayloadFingerprint, payloadFingerprint, StringComparison.Ordinal) && string.Equals(_freshSessionRecoveryStateFingerprint, binding.StateFingerprint, StringComparison.Ordinal);
-		}
-		ZqPredictResponse wrapper;
-		if (flag2)
-		{
-			FreshSessionRecoveryAttempt freshSessionRecoveryAttempt = await TryRecoverFromFreshSessionsAsync(profile, requestObject, payloadFingerprint, binding, requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
-			if ((object)freshSessionRecoveryAttempt.Recovery == null)
+			if (!(postStationBudget > Stopwatch.GetElapsedTime(requestStarted).TotalSeconds))
 			{
-				return CacheExhaustedTypeErrorRecovery(state, expectedTurn, payloadFingerprint, binding, freshSessionRecoveryAttempt.Attempts);
+				return EmptyRead();
 			}
-			recoveredFromHotStandby = true;
-			wrapper = freshSessionRecoveryAttempt.Recovery.Response;
-			json = freshSessionRecoveryAttempt.Recovery.RequestJson;
-			compressed = freshSessionRecoveryAttempt.Recovery.Compressed;
-			binding = CreateRequestBinding(state, expectedTurn, fingerprint, payloadFingerprint, requestObject);
+			NativeJournal?.Battlegrounds("bg-post-station", new
+			{
+				Turn = state.Turn,
+				Gold = state.Gold,
+				OptionsId = binding.OptionsPacketId,
+				RemainingSeconds = postStationBudget + 2.0,
+				Board = state.Board.Select((BattlegroundsEntity c) => c.EntityId).ToArray()
+			});
+			Log?.Invoke($"超强AI3.0 站位已确认，剩余 {postStationBudget + 2.0:0.0} 秒，按新局面继续请求推荐。");
+		}
+		bool suppressRepeatedShopToggle;
+		using (CancellationTokenSource requestBudget = CreateRequestBudget(state, cancellationToken, afterStation))
+		{
+			int detectiveGuess = 0;
+			bool recoveredFromHotStandby = false;
+			bool flag2;
 			lock (_sync)
 			{
-				ResetTypeErrorRecoveryLocked();
-				ResetFreshSessionRecoveryLocked();
+				flag2 = _freshSessionRecoveryRetryScheduled && DateTimeOffset.UtcNow >= _freshSessionRecoveryRetryNotBeforeUtc && string.Equals(_freshSessionRecoveryPayloadFingerprint, payloadFingerprint, StringComparison.Ordinal) && string.Equals(_freshSessionRecoveryStateFingerprint, binding.StateFingerprint, StringComparison.Ordinal);
 			}
-			Log?.Invoke($"超强AI2.0 冷却后重读局面仍完全匹配；未重试已拒绝的长期 UUID，本轮前 {freshSessionRecoveryAttempt.Attempts} 条三路新隔离会话中，{ShortUuid(freshSessionRecoveryAttempt.Recovery.RequestUuid)} 已接受当前完整局面。");
-		}
-		else
-		{
-			try
+			ZqPredictResponse wrapper;
+			Ai3BattlegroundsStateSource native;
+			if (flag2)
 			{
-				wrapper = await ExecutePrimaryTransportAttemptAsync((CancellationToken token) => PostEncryptedAsync<ZqPredictResponse>(profile, "/hs/predict/zq_substep", json, compressed, token), requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
-			}
-			catch (Exception ex2) when (((ex2 is OperationCanceledException && !requestBudget.IsCancellationRequested) || ex2 is HttpRequestException) && !cancellationToken.IsCancellationRequested)
-			{
-				if (!IsBindingCurrent(binding, out string error2))
+				FreshSessionRecoveryAttempt freshSessionRecoveryAttempt = await TryRecoverFromFreshSessionsAsync(profile, requestObject, payloadFingerprint, binding, requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
+				if ((object)freshSessionRecoveryAttempt.Recovery == null)
 				{
-					Log?.Invoke("超强AI2.0 主请求传输失败后局面已变化，迟到结果和恢复请求均不执行：" + error2 + "。");
-					return CacheRejectedScene(expectedTurn, payloadFingerprint);
-				}
-				string uuid = requestObject.GetValueOrDefault("uuid")?.ToString() ?? "";
-				Log?.Invoke($"超强AI2.0 主会话 {ShortUuid(uuid)} 在 {PrimaryTransportAttemptTimeout.TotalMilliseconds:0}ms 内未取得完整响应；" + "不以同 UUID 重发，完整绑定仍匹配时改用三路新隔离会话恢复。");
-				FreshSessionRecoveryAttempt freshSessionRecoveryAttempt2 = await TryRecoverFromFreshSessionsAsync(profile, requestObject, payloadFingerprint, binding, requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
-				if ((object)freshSessionRecoveryAttempt2.Recovery == null)
-				{
-					return CacheExhaustedTypeErrorRecovery(state, expectedTurn, payloadFingerprint, binding, freshSessionRecoveryAttempt2.Attempts);
+					return CacheExhaustedTypeErrorRecovery(state, expectedTurn, payloadFingerprint, binding, freshSessionRecoveryAttempt.Attempts);
 				}
 				recoveredFromHotStandby = true;
-				wrapper = freshSessionRecoveryAttempt2.Recovery.Response;
-				json = freshSessionRecoveryAttempt2.Recovery.RequestJson;
-				compressed = freshSessionRecoveryAttempt2.Recovery.Compressed;
+				wrapper = freshSessionRecoveryAttempt.Recovery.Response;
+				json = freshSessionRecoveryAttempt.Recovery.RequestJson;
+				compressed = freshSessionRecoveryAttempt.Recovery.Compressed;
 				binding = CreateRequestBinding(state, expectedTurn, fingerprint, payloadFingerprint, requestObject);
 				lock (_sync)
 				{
 					ResetTypeErrorRecoveryLocked();
 					ResetFreshSessionRecoveryLocked();
 				}
-				Log?.Invoke($"超强AI2.0 主请求传输失败后已重读并确认账号/局号/回合/OptionsPacket/指纹未变；前 {freshSessionRecoveryAttempt2.Attempts} 条三路新隔离会话中，{ShortUuid(freshSessionRecoveryAttempt2.Recovery.RequestUuid)} 返回成功，" + "仅该完整绑定结果进入执行队列。");
-				goto IL_1207;
-			}
-			catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-			{
-				Log?.Invoke("超强AI2.0 普通推荐已达到本回合时间预算；已取消等待并保留倒计时站位窗口。");
-				return CacheRejectedScene(expectedTurn, payloadFingerprint);
-			}
-			if (wrapper.Status)
-			{
-				ZqPredictResult? result = wrapper.Result;
-				if ((object)result != null && result.Status == 200)
-				{
-					goto IL_1207;
-				}
-			}
-			ThrowIfAuthenticationFailure(wrapper.Msg, wrapper.Ret);
-			if (!wrapper.Msg.Contains("TypeError", StringComparison.OrdinalIgnoreCase))
-			{
-				if (IsNonRetryableRequestRejection(wrapper.Msg))
-				{
-					Log?.Invoke("超强AI2.0 接口明确拒绝当前请求结构；同一局面指纹不再重发，等待原生局面变化：" + wrapper.Msg + "。");
-					return CacheRejectedScene(expectedTurn, payloadFingerprint);
-				}
-				throw new InvalidOperationException($"超强AI2.0 接口拒绝当前战棋局面：{wrapper.Msg} (ret={wrapper.Ret})。");
-			}
-			string failedPrimaryUuid = _requestUuid;
-			HotStandbyRecovery hotStandbyRecovery = await TryRecoverFromHotStandbyAsync(profile, requestObject, requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
-			if ((object)hotStandbyRecovery != null)
-			{
-				recoveredFromHotStandby = true;
-				wrapper = hotStandbyRecovery.Response;
-				json = hotStandbyRecovery.RequestJson;
-				compressed = hotStandbyRecovery.Compressed;
-				binding = CreateRequestBinding(state, expectedTurn, fingerprint, payloadFingerprint, requestObject);
-				lock (_sync)
-				{
-					ResetTypeErrorRecoveryLocked();
-					ResetFreshSessionRecoveryLocked();
-				}
-				Log?.Invoke("超强AI2.0 主会话明确返回 TypeError；当前账号/局号/回合/OptionsPacket/局面指纹仍完全匹配，已从 UUID " + ShortUuid(failedPrimaryUuid) + " 切到开局同步至今的热备用 " + ShortUuid(hotStandbyRecovery.RequestUuid) + "，未重放或执行备用旧返回。");
+				Log?.Invoke($"超强AI2.0 冷却后重读局面仍完全匹配；未重试已拒绝的长期 UUID，本轮前 {freshSessionRecoveryAttempt.Attempts} 条三路新隔离会话中，{ShortUuid(freshSessionRecoveryAttempt.Recovery.RequestUuid)} 已接受当前完整局面。");
 			}
 			else
 			{
-				FreshSessionRecoveryAttempt freshSessionRecoveryAttempt3 = await TryRecoverFromFreshSessionsAsync(profile, requestObject, payloadFingerprint, binding, requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
-				if ((object)freshSessionRecoveryAttempt3.Recovery != null)
+				try
 				{
+					wrapper = await ExecutePrimaryTransportAttemptAsync((CancellationToken token) => PostEncryptedAsync<ZqPredictResponse>(profile, "/hs/predict/zq_substep", json, compressed, token), requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
+				}
+				catch (Exception ex2) when (((ex2 is OperationCanceledException && !requestBudget.IsCancellationRequested) || ex2 is HttpRequestException) && !cancellationToken.IsCancellationRequested && !(ex2 is NeteaseDirectAuthenticationException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
+				{
+					if (!IsBindingCurrent(binding, out string error2))
+					{
+						Log?.Invoke("超强AI2.0 主请求传输失败后局面已变化，迟到结果和恢复请求均不执行：" + error2 + "。");
+						return CacheRejectedScene(expectedTurn, payloadFingerprint);
+					}
+					string uuid = requestObject.GetValueOrDefault("uuid")?.ToString() ?? "";
+					Log?.Invoke($"超强AI2.0 主会话 {ShortUuid(uuid)} 在 {PrimaryTransportAttemptTimeout.TotalMilliseconds:0}ms 内未取得完整响应；" + "不以同 UUID 重发，完整绑定仍匹配时改用三路新隔离会话恢复。");
+					FreshSessionRecoveryAttempt freshSessionRecoveryAttempt2 = await TryRecoverFromFreshSessionsAsync(profile, requestObject, payloadFingerprint, binding, requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
+					if ((object)freshSessionRecoveryAttempt2.Recovery == null)
+					{
+						return CacheExhaustedTypeErrorRecovery(state, expectedTurn, payloadFingerprint, binding, freshSessionRecoveryAttempt2.Attempts);
+					}
 					recoveredFromHotStandby = true;
-					wrapper = freshSessionRecoveryAttempt3.Recovery.Response;
-					json = freshSessionRecoveryAttempt3.Recovery.RequestJson;
-					compressed = freshSessionRecoveryAttempt3.Recovery.Compressed;
+					wrapper = freshSessionRecoveryAttempt2.Recovery.Response;
+					json = freshSessionRecoveryAttempt2.Recovery.RequestJson;
+					compressed = freshSessionRecoveryAttempt2.Recovery.Compressed;
 					binding = CreateRequestBinding(state, expectedTurn, fingerprint, payloadFingerprint, requestObject);
 					lock (_sync)
 					{
 						ResetTypeErrorRecoveryLocked();
 						ResetFreshSessionRecoveryLocked();
 					}
-					Log?.Invoke($"超强AI2.0 三条长期会话均明确 TypeError；最新账号/局号/回合/OptionsPacket/局面指纹仍完全匹配，前 {freshSessionRecoveryAttempt3.Attempts} 条三路新隔离会话中，{ShortUuid(freshSessionRecoveryAttempt3.Recovery.RequestUuid)} 已接受当前完整局面。" + "仅该匹配返回进入执行队列，其他返回均已丢弃。");
+					Log?.Invoke($"超强AI2.0 主请求传输失败后已重读并确认账号/局号/回合/OptionsPacket/指纹未变；前 {freshSessionRecoveryAttempt2.Attempts} 条三路新隔离会话中，{ShortUuid(freshSessionRecoveryAttempt2.Recovery.RequestUuid)} 返回成功，" + "仅该完整绑定结果进入执行队列。");
+					goto IL_1640;
 				}
-				if ((object)freshSessionRecoveryAttempt3.Recovery == null)
+				catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
 				{
-					int count;
+					Log?.Invoke("超强AI2.0 普通推荐已达到本回合时间预算；已取消等待并保留倒计时站位窗口。");
+					return CacheRejectedScene(expectedTurn, payloadFingerprint);
+				}
+				if (wrapper.Status)
+				{
+					ZqPredictResult? result = wrapper.Result;
+					if ((object)result != null && result.Status == 200)
+					{
+						goto IL_1640;
+					}
+				}
+				string message = wrapper.Msg ?? "";
+				ThrowIfAuthenticationFailure(message, wrapper.Ret);
+				native = _native;
+				if (native != null && !native.IncludesDuos && !wrapper.Status && wrapper.Ret == -1 && message.Contains("[Unsupported choices:", StringComparison.Ordinal))
+				{
+					int num;
+					detectiveGuess = (num = ResolveNativeDetectiveGuess(state, requestObject));
+					if (num > 0)
+					{
+						goto IL_1640;
+					}
+				}
+				if (!message.Contains("TypeError", StringComparison.OrdinalIgnoreCase))
+				{
+					if (IsNonRetryableRequestRejection(message))
+					{
+						Log?.Invoke("超强AI2.0 接口明确拒绝当前请求结构；同一局面指纹不再重发，等待原生局面变化：" + message + "。");
+						return CacheRejectedScene(expectedTurn, payloadFingerprint);
+					}
+					throw new InvalidOperationException($"超强AI2.0 接口拒绝当前战棋局面：{message} (ret={wrapper.Ret})。");
+				}
+				string failedPrimaryUuid = _requestUuid;
+				HotStandbyRecovery hotStandbyRecovery = await TryRecoverFromHotStandbyAsync(profile, requestObject, requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
+				if ((object)hotStandbyRecovery != null)
+				{
+					recoveredFromHotStandby = true;
+					wrapper = hotStandbyRecovery.Response;
+					json = hotStandbyRecovery.RequestJson;
+					compressed = hotStandbyRecovery.Compressed;
+					binding = CreateRequestBinding(state, expectedTurn, fingerprint, payloadFingerprint, requestObject);
 					lock (_sync)
 					{
-						count = _hotStandbyRequestUuids.Count;
+						ResetTypeErrorRecoveryLocked();
+						ResetFreshSessionRecoveryLocked();
 					}
-					return CacheExhaustedTypeErrorRecovery(state, expectedTurn, payloadFingerprint, binding, 1 + count + freshSessionRecoveryAttempt3.Attempts);
+					Log?.Invoke("超强AI2.0 主会话明确返回 TypeError；当前账号/局号/回合/OptionsPacket/局面指纹仍完全匹配，已从 UUID " + ShortUuid(failedPrimaryUuid) + " 切到开局同步至今的热备用 " + ShortUuid(hotStandbyRecovery.RequestUuid) + "，未重放或执行备用旧返回。");
+				}
+				else
+				{
+					FreshSessionRecoveryAttempt freshSessionRecoveryAttempt3 = await TryRecoverFromFreshSessionsAsync(profile, requestObject, payloadFingerprint, binding, requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
+					if ((object)freshSessionRecoveryAttempt3.Recovery != null)
+					{
+						recoveredFromHotStandby = true;
+						wrapper = freshSessionRecoveryAttempt3.Recovery.Response;
+						json = freshSessionRecoveryAttempt3.Recovery.RequestJson;
+						compressed = freshSessionRecoveryAttempt3.Recovery.Compressed;
+						binding = CreateRequestBinding(state, expectedTurn, fingerprint, payloadFingerprint, requestObject);
+						lock (_sync)
+						{
+							ResetTypeErrorRecoveryLocked();
+							ResetFreshSessionRecoveryLocked();
+						}
+						Log?.Invoke($"超强AI2.0 三条长期会话均明确 TypeError；最新账号/局号/回合/OptionsPacket/局面指纹仍完全匹配，前 {freshSessionRecoveryAttempt3.Attempts} 条三路新隔离会话中，{ShortUuid(freshSessionRecoveryAttempt3.Recovery.RequestUuid)} 已接受当前完整局面。" + "仅该匹配返回进入执行队列，其他返回均已丢弃。");
+					}
+					if ((object)freshSessionRecoveryAttempt3.Recovery == null)
+					{
+						int count;
+						lock (_sync)
+						{
+							count = _hotStandbyRequestUuids.Count;
+						}
+						return CacheExhaustedTypeErrorRecovery(state, expectedTurn, payloadFingerprint, binding, 1 + count + freshSessionRecoveryAttempt3.Attempts);
+					}
 				}
 			}
-		}
-		goto IL_1207;
-		IL_1207:
-		if (!IsBindingCurrent(binding, out string error3))
-		{
-			Log?.Invoke("超强AI2.0 已丢弃不再匹配当前局面的接口返回：" + error3 + "。");
-			return EmptyRead();
-		}
-		if (!recoveredFromHotStandby)
-		{
-			await SynchronizeHotStandbySessionsAsync(profile, requestObject, requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
-		}
-		ZqPredictResult zqPredictResult = wrapper.Result ?? throw new InvalidDataException("超强AI2.0 成功响应缺少 result。");
-		IReadOnlyList<ZqAction> raw = zqPredictResult.Rec ?? Array.Empty<ZqAction>();
-		bool flag3;
-		lock (_sync)
-		{
-			flag3 = _lastSuccessfulShopToggleTurn == expectedTurn;
-		}
-		NeteaseBoxRecommendation recommendation = MapRecommendation(raw, state, expectedTurn, snapshot, flag3, (_native == null) ? null : GetNativeProjectedOptions(requestObject), (_native == null) ? ((bool?)null) : new bool?(projectionState.IsShopFrozen));
-		if (_native != null)
-		{
-			recommendation = RecoverNativeUnspentGold(state, recommendation, expectedTurn);
-		}
-		if (flag3 && !recommendation.Data.Any((NeteaseBoxRecommendedAction action) => action.ActionName == "unfreeze") && raw.Any((ZqAction action) => action.Option.Trim().Equals("freeze", StringComparison.OrdinalIgnoreCase) || action.Option.Trim().Equals("unfreeze", StringComparison.OrdinalIgnoreCase)))
-		{
-			Log?.Invoke($"超强AI2.0 已忽略盒子同一酒馆回合内重复的冻/解冻开关：回合={expectedTurn}。");
-		}
-		IReadOnlyList<NeteaseBoxBattlegroundsRearrangeObservation> rearrangements = Array.Empty<NeteaseBoxBattlegroundsRearrangeObservation>();
-		if (!IsHeroChoice(state, snapshot) && state.Phase == BattlegroundsPhase.Recruit && state.DiscoverOptions.Count == 0 && state.Board.Count > 1 && ((_native == null) ? ShouldRequestFinalRearrangement(state, recommendation) : (IsFinalCountdown(state) || (state.Gold <= 0 && ShouldRequestFinalRearrangement(state, recommendation)))) && !WasRearrangementRequested(expectedTurn))
-		{
-			RecordNativeStationRequest(state, expectedTurn);
-			ZqRearrangeResponse zqRearrangeResponse = await PostEncryptedAsync<ZqRearrangeResponse>(profile, "/hs/predict/zq_rearrange", json, compressed, requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
-			if (!zqRearrangeResponse.Status || (object)zqRearrangeResponse.Result == null)
+			goto IL_1640;
+			IL_1640:
+			if (afterStation && (requestBudget.IsCancellationRequested || Stopwatch.GetElapsedTime(requestStarted).TotalSeconds >= postStationBudget))
 			{
-				ThrowIfAuthenticationFailure(zqRearrangeResponse.Msg, zqRearrangeResponse.Ret);
-				throw new InvalidOperationException($"超强AI2.0 站位接口拒绝当前战棋局面：{zqRearrangeResponse.Msg} (ret={zqRearrangeResponse.Ret})。");
+				return EmptyRead();
 			}
-			rearrangements = MapRearrangements(zqRearrangeResponse.Result.Recommendations, state, expectedTurn, snapshot);
-			await SynchronizeHotStandbyRearrangementSessionsAsync(profile, requestObject, requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
+			if (!IsBindingCurrent(binding, out string error3))
+			{
+				Log?.Invoke("超强AI2.0 已丢弃不再匹配当前局面的接口返回：" + error3 + "。");
+				return EmptyRead();
+			}
+			if (!recoveredFromHotStandby && detectiveGuess == 0)
+			{
+				await SynchronizeHotStandbySessionsAsync(profile, requestObject, requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
+			}
+			IReadOnlyList<ZqAction> raw;
+			if (detectiveGuess > 0)
+			{
+				NativeJournal?.Battlegrounds("bg-detective-guess", new
+				{
+					Turn = state.Turn,
+					Gold = state.Gold,
+					Target = detectiveGuess
+				});
+				Log?.Invoke($"超强AI3.0 接口明确不支持特邀侦探，按对手信息在本次二选一中猜测实体 {detectiveGuess}。");
+				raw = new _003C_003Ez__ReadOnlySingleElementList<ZqAction>(new ZqAction
+				{
+					Option = "choice",
+					Target = JsonSerializer.SerializeToElement(detectiveGuess)
+				});
+			}
+			else
+			{
+				ZqPredictResult zqPredictResult = wrapper.Result ?? throw new InvalidDataException("超强AI2.0 成功响应缺少 result。");
+				raw = zqPredictResult.Rec ?? Array.Empty<ZqAction>();
+			}
 			lock (_sync)
 			{
-				_lastRearrangementRequestTurn = expectedTurn;
+				suppressRepeatedShopToggle = _lastSuccessfulShopToggleTurn == expectedTurn;
 			}
-		}
-		if (IsRequestSuperseded(fingerprint))
-		{
-			return EmptyRead();
-		}
-		if (IsFinalCountdown(state) && rearrangements.Count > 0 && recommendation.Data.Any((NeteaseBoxRecommendedAction action) => !action.ActionName.Trim().Equals("end_turn", StringComparison.OrdinalIgnoreCase) && !action.ActionName.Trim().Equals("pass", StringComparison.OrdinalIgnoreCase)))
-		{
-			recommendation = recommendation with
+			NeteaseBoxRecommendation recommendation = MapActions(raw);
+			native = _native;
+			if (native != null && native.IncludesDuos)
 			{
-				Data = new _003C_003Ez__ReadOnlySingleElementList<NeteaseBoxRecommendedAction>(new NeteaseBoxRecommendedAction
+				recommendation = RecoverNativeUnspentGold(state, recommendation, expectedTurn);
+			}
+			else if (_native != null && binding.OptionsPacketId > 0 && binding.OptionsPacketId != _nativeGoldRecheckPacket && CanRecoverNativeUnspentGold(state, recommendation, _nativeGoldRecoveryTurn == expectedTurn) && IsNativeTerminalResponse(raw) && !projectionState.IsShopFrozen && !state.Shop.Any((BattlegroundsEntity c) => bool.TryParse(c.Tags.GetValueOrDefault("unity.frozen"), out var result2) & result2))
+			{
+				IReadOnlyList<ZqAction> readOnlyList = await RecheckNativeEndTurnAsync(profile, state, projectionState, binding, json, compressed, requestStarted, requestBudget.Token, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+				if (readOnlyList == null)
 				{
-					ActionName = "end_turn"
-				})
-			};
-			Log?.Invoke($"超强AI2.0 已进入最终倒计时；保留 {state.Gold} 枚未用铸币并优先执行盒子站位。");
+					string error4;
+					return IsBindingCurrent(binding, out error4) ? CacheRejectedScene(expectedTurn, payloadFingerprint) : EmptyRead();
+				}
+				raw = readOnlyList;
+				recommendation = MapActions(raw);
+				if (IsNativeTerminalResponse(raw))
+				{
+					recommendation = RecoverNativeUnspentGold(state, recommendation, expectedTurn);
+				}
+			}
+			if (suppressRepeatedShopToggle && !recommendation.Data.Any((NeteaseBoxRecommendedAction action) => action.ActionName == "unfreeze") && raw.Any((ZqAction action) => (action?.Option ?? "").Trim().Equals("freeze", StringComparison.OrdinalIgnoreCase) || (action?.Option ?? "").Trim().Equals("unfreeze", StringComparison.OrdinalIgnoreCase)))
+			{
+				Log?.Invoke($"超强AI2.0 已忽略盒子同一酒馆回合内重复的冻/解冻开关：回合={expectedTurn}。");
+			}
+			IReadOnlyList<NeteaseBoxBattlegroundsRearrangeObservation> rearrangements = Array.Empty<NeteaseBoxBattlegroundsRearrangeObservation>();
+			if (!IsHeroChoice(state, snapshot) && state.Phase == BattlegroundsPhase.Recruit && state.DiscoverOptions.Count == 0 && state.Board.Count > 1 && ((_native == null) ? ShouldRequestFinalRearrangement(state, recommendation) : (IsFinalCountdown(state) || (state.Gold <= 0 && ShouldRequestFinalRearrangement(state, recommendation)))) && !WasRearrangementRequested(expectedTurn))
+			{
+				RecordNativeStationRequest(state, expectedTurn);
+				ZqRearrangeResponse zqRearrangeResponse = await PostEncryptedAsync<ZqRearrangeResponse>(profile, "/hs/predict/zq_rearrange", json, compressed, requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
+				if (!zqRearrangeResponse.Status || (object)zqRearrangeResponse.Result == null)
+				{
+					ThrowIfAuthenticationFailure(zqRearrangeResponse.Msg, zqRearrangeResponse.Ret);
+					throw new InvalidOperationException($"超强AI2.0 站位接口拒绝当前战棋局面：{zqRearrangeResponse.Msg} (ret={zqRearrangeResponse.Ret})。");
+				}
+				rearrangements = MapRearrangements(zqRearrangeResponse.Result.Recommendations, state, expectedTurn, snapshot);
+				await SynchronizeHotStandbyRearrangementSessionsAsync(profile, requestObject, requestBudget.Token).ConfigureAwait(continueOnCapturedContext: false);
+				lock (_sync)
+				{
+					_lastRearrangementRequestTurn = expectedTurn;
+				}
+			}
+			if (IsRequestSuperseded(fingerprint))
+			{
+				return EmptyRead();
+			}
+			if (IsFinalCountdown(state) && rearrangements.Count > 0 && recommendation.Data.Any((NeteaseBoxRecommendedAction action) => !action.ActionName.Trim().Equals("end_turn", StringComparison.OrdinalIgnoreCase) && !action.ActionName.Trim().Equals("pass", StringComparison.OrdinalIgnoreCase)))
+			{
+				recommendation = recommendation with
+				{
+					Data = new _003C_003Ez__ReadOnlySingleElementList<NeteaseBoxRecommendedAction>(new NeteaseBoxRecommendedAction
+					{
+						ActionName = "end_turn"
+					})
+				};
+				Log?.Invoke($"超强AI2.0 已进入最终倒计时；保留 {state.Gold} 枚未用铸币并优先执行盒子站位。");
+			}
+			long revision = Interlocked.Increment(ref _revision);
+			Log?.Invoke($"超强AI2.0 直接推荐：回合={expectedTurn}，HTTP={(DateTimeOffset.UtcNow - started).TotalMilliseconds:0}ms，局面={json.Length}/{compressed.Length}字节，A打法={recommendation.Data.Count}，站位={rearrangements.Count}；盒子内存读取=0。");
+			if (raw.Any((ZqAction action) => action.ExtensionData.Count > 0))
+			{
+				Log?.Invoke("超强AI2.0 返回扩展字段：" + SerializeRecommendationTrace(raw));
+			}
+			NeteaseBoxBattlegroundsReadResult neteaseBoxBattlegroundsReadResult = new NeteaseBoxBattlegroundsReadResult(new _003C_003Ez__ReadOnlySingleElementList<NeteaseBoxRecommendationObservation>(new NeteaseBoxRecommendationObservation(recommendation, DateTimeOffset.UtcNow, 0, 0uL)), rearrangements, revision);
+			lock (_sync)
+			{
+				_lastCompletedPayloadFingerprint = payloadFingerprint;
+				_lastCompletedRead = neteaseBoxBattlegroundsReadResult;
+				_lastCompletedExpectedTurn = expectedTurn;
+				_acceptedBinding = binding;
+				_sameSceneBoxFallbackBinding = null;
+				_confirmedRearrangementContinuationKey = "";
+				_pipelineContinuationEligible = false;
+				_lastTransitionWaitKey = "";
+				ResetTypeErrorRecoveryLocked();
+				ResetFreshSessionRecoveryLocked();
+			}
+			return neteaseBoxBattlegroundsReadResult;
 		}
-		long revision = Interlocked.Increment(ref _revision);
-		Log?.Invoke($"超强AI2.0 直接推荐：回合={expectedTurn}，HTTP={(DateTimeOffset.UtcNow - started).TotalMilliseconds:0}ms，局面={json.Length}/{compressed.Length}字节，A打法={recommendation.Data.Count}，站位={rearrangements.Count}；盒子内存读取=0。");
-		if (raw.Any((ZqAction action) => action.ExtensionData.Count > 0))
+		NeteaseBoxRecommendation MapActions(IReadOnlyList<ZqAction> actions)
 		{
-			Log?.Invoke("超强AI2.0 返回扩展字段：" + SerializeRecommendationTrace(raw));
+			return MapRecommendation(actions, state, expectedTurn, snapshot, suppressRepeatedShopToggle, (_native == null) ? null : GetNativeProjectedOptions(requestObject), (_native == null) ? ((bool?)null) : new bool?(projectionState.IsShopFrozen));
 		}
-		NeteaseBoxBattlegroundsReadResult neteaseBoxBattlegroundsReadResult = new NeteaseBoxBattlegroundsReadResult(new _003C_003Ez__ReadOnlySingleElementList<NeteaseBoxRecommendationObservation>(new NeteaseBoxRecommendationObservation(recommendation, DateTimeOffset.UtcNow, 0, 0uL)), rearrangements, revision);
-		lock (_sync)
-		{
-			_lastCompletedPayloadFingerprint = payloadFingerprint;
-			_lastCompletedRead = neteaseBoxBattlegroundsReadResult;
-			_lastCompletedExpectedTurn = expectedTurn;
-			_acceptedBinding = binding;
-			_sameSceneBoxFallbackBinding = null;
-			_confirmedRearrangementContinuationKey = "";
-			_pipelineContinuationEligible = false;
-			_lastTransitionWaitKey = "";
-			ResetTypeErrorRecoveryLocked();
-			ResetFreshSessionRecoveryLocked();
-		}
-		return neteaseBoxBattlegroundsReadResult;
 	}
 
 	internal static bool ShouldRequestFinalRearrangement(BattlegroundsGameState state, NeteaseBoxRecommendation recommendation)
@@ -1342,11 +1489,11 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 		return true;
 	}
 
-	private CancellationTokenSource CreateRequestBudget(BattlegroundsGameState state, CancellationToken cancellationToken)
+	private CancellationTokenSource CreateRequestBudget(BattlegroundsGameState state, CancellationToken cancellationToken, bool afterStation = false)
 	{
 		CancellationTokenSource cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		double num = ReadStateDouble(state, "unity.turnTimerRemainingSec", -1.0);
-		double val = ((num > 0.0) ? Math.Max(0.25, num - 10.0) : 12.0);
+		double val = ((num > 0.0) ? Math.Max(0.25, num - (afterStation ? 2.0 : 10.0)) : 12.0);
 		cancellationTokenSource.CancelAfter(TimeSpan.FromSeconds(Math.Min(12.0, val)));
 		return cancellationTokenSource;
 	}
@@ -1433,8 +1580,9 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 			_lastCompletedExpectedTurn = expectedTurn;
 			_acceptedBinding = binding;
 			_pipelineContinuationEligible = false;
+			RememberCountdownOrderLocked(state, rearrangements);
 		}
-		Log?.Invoke($"超强AI2.0 剩余不足 10 秒，仅请求并发布最新站位一次：HTTP={(DateTimeOffset.UtcNow - started).TotalMilliseconds:0}ms，站位={rearrangements.Count}。");
+		Log?.Invoke($"超强AI2.0 最终倒计时优先请求一次站位：HTTP={(DateTimeOffset.UtcNow - started).TotalMilliseconds:0}ms，站位={rearrangements.Count}。");
 		return neteaseBoxBattlegroundsReadResult;
 	}
 
@@ -1849,7 +1997,7 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 		{
 			array = JsonSerializer.SerializeToUtf8Bytes(request, JsonOptions);
 		}
-		catch (Exception ex) when ((ex is JsonException || ex is NotSupportedException) ? true : false)
+		catch (Exception ex) when ((ex is JsonException || ex is NotSupportedException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			error = "请求含不可序列化字段：" + ex.Message;
 			return false;
@@ -2716,6 +2864,7 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 			}
 			if (state.Phase != BattlegroundsPhase.Recruit || state.Turn != _lastExecutedGameTurn)
 			{
+				_nativeShopBeforeRecovery = null;
 				ClearExecutedActionSynchronizationLocked();
 				return true;
 			}
@@ -2725,6 +2874,16 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 				return false;
 			}
 			int num = ReadStateInt(state, "unity.optionsPacketId", 0);
+			string[] oldShop = _nativeShopBeforeRecovery;
+			if (oldShop != null)
+			{
+				if (num <= _lastExecutedOptionsPacketId || !state.Shop.Any((BattlegroundsEntity card) => !Enumerable.Contains(oldShop, card.EntityId)))
+				{
+					waitReason = "等待兜底刷新后的新选项包和新商店实体";
+					return false;
+				}
+				_nativeShopBeforeRecovery = null;
+			}
 			if (_lastExecutedOptionsPacketId > 0 && num == _lastExecutedOptionsPacketId)
 			{
 				waitReason = $"等待上一动作 {_lastExecutedActionName} 后的新 OptionsPacket （当前={num}，上一包={_lastExecutedOptionsPacketId}）";
@@ -3790,7 +3949,11 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 		List<NeteaseBoxRecommendedAction> list = new List<NeteaseBoxRecommendedAction>();
 		foreach (ZqAction item in raw)
 		{
-			string text = item.Option.Trim().ToLowerInvariant();
+			if (item == null)
+			{
+				continue;
+			}
+			string text = (item.Option ?? "").Trim().ToLowerInvariant();
 			int num = ReadRawEntityId(item.Target);
 			BattlegroundsEntity battlegroundsEntity = FindStateEntity(state, num);
 			bool flag;
@@ -4045,7 +4208,7 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 			{
 				break;
 			}
-			catch (Exception ex2) when (!(ex2 is NeteaseDirectAuthenticationException))
+			catch (Exception ex2) when (!(ex2 is NeteaseDirectAuthenticationException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 			{
 				Log?.Invoke("超强AI2.0 长期备用 " + ShortUuid(candidate) + " 本次请求失败，保留 UUID 等待新指纹：" + ex2.Message);
 				continue;
@@ -4185,7 +4348,7 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 					{
 						await Task.WhenAll(pending).ConfigureAwait(continueOnCapturedContext: false);
 					}
-					catch (Exception ex2) when ((ex2 is OperationCanceledException || ex2 is HttpRequestException) ? true : false)
+					catch (Exception ex2) when ((ex2 is OperationCanceledException || ex2 is HttpRequestException) && !(ex2 is NeteaseDirectAuthenticationException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex2) && !cancellationToken.IsCancellationRequested)
 					{
 					}
 				}
@@ -4242,7 +4405,7 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 		{
 			throw;
 		}
-		catch (Exception ex2) when (!(ex2 is NeteaseDirectAuthenticationException))
+		catch (Exception ex2) when (!(ex2 is NeteaseDirectAuthenticationException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 		{
 			return new FreshSessionProbe(requestUuid, null, requestJson, compressed, ex2);
 		}
@@ -4321,7 +4484,7 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 			{
 				break;
 			}
-			catch (Exception ex2) when (!(ex2 is NeteaseDirectAuthenticationException))
+			catch (Exception ex2) when (!(ex2 is NeteaseDirectAuthenticationException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 			{
 				Log?.Invoke("超强AI2.0 站位长期备用 " + ShortUuid(candidate) + " 本次请求失败，保留 UUID 等待新指纹：" + ex2.Message);
 				continue;
@@ -4392,7 +4555,7 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 					Log?.Invoke("超强AI2.0 长期备用同步被本回合预算取消；主推荐保持有效，UUID 保留到下一新指纹。");
 					break;
 				}
-				catch (Exception ex2) when (!(ex2 is NeteaseDirectAuthenticationException))
+				catch (Exception ex2) when (!(ex2 is NeteaseDirectAuthenticationException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 				{
 					Log?.Invoke("超强AI2.0 长期备用 " + ShortUuid(candidate) + " 同步异常，保留 UUID 且不影响主推荐：" + ex2.Message);
 				}
@@ -4440,7 +4603,7 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 				{
 					break;
 				}
-				catch (Exception ex2) when (!(ex2 is NeteaseDirectAuthenticationException))
+				catch (Exception ex2) when (!(ex2 is NeteaseDirectAuthenticationException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 				{
 					Log?.Invoke("超强AI2.0 站位长期备用 " + ShortUuid(candidate) + " 同步异常，保留 UUID 且不影响主站位：" + ex2.Message);
 				}
@@ -4529,7 +4692,7 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 				}
 				return val;
 			}
-			catch (Exception ex) when ((ex is FormatException || ex is JsonException) ? true : false)
+			catch (Exception ex) when ((ex is FormatException || ex is JsonException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 			{
 				throw new NeteaseDirectAuthenticationException("超强AI2.0 响应无法用共享会话键解密，需要重新启动盒子采集。", ex);
 			}
@@ -4555,7 +4718,7 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 		{
 			action(new NeteaseDirectBattlegroundsExchange(DateTimeOffset.UtcNow, endpointPath, Encoding.UTF8.GetString(requestJson), Encoding.UTF8.GetString(responseJson)));
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			Log?.Invoke("超强AI2.0 诊断观察器异常，已隔离且不影响对局：" + ex.Message);
 		}
@@ -4571,7 +4734,7 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 		{
 			PublishExchange(endpointPath, requestJson, SerializeRecommendationResponseTrace(response.Status, response.Msg, response.Ret, response.Result?.Status, response.Result?.Rec));
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			Log?.Invoke("超强AI2.0 回包诊断序列化异常，已隔离且不影响推荐：" + ex.Message);
 		}
@@ -5326,6 +5489,9 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 		_nativeGoldRecoveryTurn = 0;
 		_nativeSentTurn = 0;
 		_nativeGoldRecoveryPacket = 0;
+		_nativeGoldRecheckPacket = 0;
+		_nativeShopBeforeRecovery = null;
+		_nativeCountdownStation = null;
 		_nativeInitialTurn = 0;
 		_nativeInitialEpoch = "";
 		_nativeInitialPlayers = null;
@@ -5407,7 +5573,7 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 				{
 					await lastRequest.ConfigureAwait(continueOnCapturedContext: false);
 				}
-				catch (Exception)
+				catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 				{
 				}
 			}
@@ -5470,6 +5636,46 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 		}
 	}
 
+	private void RememberCountdownOrderLocked(BattlegroundsGameState state, IReadOnlyList<NeteaseBoxBattlegroundsRearrangeObservation> observations)
+	{
+		Ai3BattlegroundsStateSource native = _native;
+		if (native == null || native.IncludesDuos)
+		{
+			return;
+		}
+		NeteaseBoxBattlegroundsRearrangeObservation station = observations.FirstOrDefault();
+		if ((object)station == null)
+		{
+			return;
+		}
+		IReadOnlyList<int> entityOrder = station.EntityOrder;
+		if (entityOrder == null || entityOrder.Count <= 1)
+		{
+			return;
+		}
+		int[] array = state.Board.Select((BattlegroundsEntity c) => ParseId(c.EntityId)).ToArray();
+		if (station.EntityOrder.All(((IEnumerable<int>)array).Contains))
+		{
+			int[] array2 = station.EntityOrder.Concat(array.Where((int id) => !station.EntityOrder.Contains(id))).ToArray();
+			_nativeCountdownStation = new CountdownStation(state.MatchId, state.Turn, station.OptionId, array2, !Enumerable.SequenceEqual(array, array2));
+		}
+	}
+
+	private void ResumeAfterStationLocked(CountdownStation station)
+	{
+		_nativeCountdownStation = station with
+		{
+			Resumed = true
+		};
+		_lastRequest = null;
+		_lastRequestFingerprint = "";
+		_lastCompletedPayloadFingerprint = "";
+		_lastCompletedRead = null;
+		_acceptedBinding = null;
+		_confirmedRearrangementContinuationKey = "";
+		_pipelineContinuationEligible = false;
+	}
+
 	private void RecordNativeStationRequest(BattlegroundsGameState state, int expectedTurn)
 	{
 		if (_native != null)
@@ -5498,6 +5704,96 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 		return false;
 	}
 
+	internal static bool IsNativeTerminalResponse(IReadOnlyList<ZqAction> raw)
+	{
+		switch (raw.FirstOrDefault((ZqAction a) =>
+		{
+			bool flag = a != null && !string.IsNullOrWhiteSpace(a.Option);
+			if (flag)
+			{
+				string text = a.Option.Trim().ToLowerInvariant();
+				bool flag2 = ((text == "reroll" || text == "replace") ? true : false);
+				flag = !flag2;
+			}
+			return flag;
+		})?.Option.Trim().ToLowerInvariant())
+		{
+		case "end_turn":
+		case "end":
+		case "endturn":
+		case "pass":
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	internal static bool IsNativeGoldRecoverySceneCurrent(BattlegroundsGameState execution, BattlegroundsGameState original, BattlegroundsGameState current, double elapsedSeconds)
+	{
+		int num = ReadStateInt(execution, "unity.refreshCost", -1);
+		if (ReadStateDouble(execution, "unity.turnTimerRemainingSec", -1.0) - elapsedSeconds > 12.0 && !execution.IsShopFrozen && !current.IsShopFrozen && !original.IsShopFrozen && !execution.Shop.Any((BattlegroundsEntity c) => bool.TryParse(c.Tags.GetValueOrDefault("unity.frozen"), out var result) & result) && !ReadStateBool(execution, "unity.hasChoicePrompt") && !ReadStateBool(current, "unity.hasChoicePrompt") && current.Phase == BattlegroundsPhase.Recruit && current.Turn % 2 == 1 && current.DiscoverOptions.Count == 0 && current.MatchId == original.MatchId && ReadStateInt(current, "unity.optionsPacketId", 0) > 0 && ReadStateBool(current, "unity.refreshOptionAvailable") && ReadStateBool(execution, "unity.refreshOptionAvailable") && num >= 0 && num <= current.Gold && ReadStateInt(current, "unity.refreshCost", -1) == num && ReadStateInt(original, "unity.refreshCost", -1) == num && IsNativeExecutionSnapshotSynchronized(current, execution, finalStationOnly: false))
+		{
+			return ComputeFingerprint(current, current.Turn) == ComputeFingerprint(original, original.Turn);
+		}
+		return false;
+	}
+
+	private async Task<IReadOnlyList<ZqAction>?> RecheckNativeEndTurnAsync(NeteaseDirectRequestProfile profile, BattlegroundsGameState state, BattlegroundsGameState original, NeteaseDirectBattlegroundsRequestBinding binding, byte[] json, byte[] compressed, long started, CancellationToken budget, CancellationToken cancellationToken)
+	{
+		if (!Current())
+		{
+			return null;
+		}
+		_nativeGoldRecheckPacket = binding.OptionsPacketId;
+		NativeJournal?.Battlegrounds("bg-gold-recheck", new
+		{
+			Turn = state.Turn,
+			Gold = state.Gold,
+			OptionsId = binding.OptionsPacketId,
+			PayloadFingerprint = binding.PayloadFingerprint
+		});
+		Log?.Invoke($"超强AI3.0 第 {binding.PredictorTurn} 回合尚有 {state.Gold} 枚铸币，推荐结束回合，按同一局面再请求一次。");
+		ZqPredictResponse zqPredictResponse;
+		try
+		{
+			zqPredictResponse = await ExecutePrimaryTransportAttemptAsync((CancellationToken token) => PostEncryptedAsync<ZqPredictResponse>(profile, "/hs/predict/zq_substep", json, compressed, token), budget).ConfigureAwait(continueOnCapturedContext: false);
+		}
+		catch (Exception ex) when (((ex is HttpRequestException || ex is OperationCanceledException)) && !cancellationToken.IsCancellationRequested && !(ex is NeteaseDirectAuthenticationException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
+		{
+			Log?.Invoke("超强AI3.0 二次推荐未收到有效响应，取消本次兜底刷新。");
+			return null;
+		}
+		cancellationToken.ThrowIfCancellationRequested();
+		if (zqPredictResponse?.Status == true)
+		{
+			ZqPredictResult? result = zqPredictResponse.Result;
+			if ((object)result != null && result.Status == 200)
+			{
+				IReadOnlyList<ZqAction> rec = zqPredictResponse.Result.Rec;
+				if (rec != null && rec.Count > 0)
+				{
+					if (!Current())
+					{
+						return null;
+					}
+					Log?.Invoke($"超强AI3.0 二次推荐首步为 {rec[0]?.Option ?? ""}，选项包 #{binding.OptionsPacketId}。");
+					return rec;
+				}
+			}
+		}
+		ThrowIfAuthenticationFailure(zqPredictResponse?.Msg ?? "", zqPredictResponse?.Ret ?? 0);
+		Log?.Invoke("超强AI3.0 二次推荐无有效动作，取消本次兜底刷新。");
+		return null;
+		bool Current()
+		{
+			if (IsBindingCurrent(binding, out string _))
+			{
+				return IsNativeGoldRecoverySceneCurrent(state, original, _native.GetSnapshot().State, Stopwatch.GetElapsedTime(started).TotalSeconds);
+			}
+			return false;
+		}
+	}
+
 	private NeteaseBoxRecommendation RecoverNativeUnspentGold(BattlegroundsGameState state, NeteaseBoxRecommendation recommendation, int expectedTurn)
 	{
 		int num = ReadStateInt(state, "unity.optionsPacketId", 0);
@@ -5515,10 +5811,10 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 			OptionsId = num,
 			RemainingSeconds = ReadStateDouble(state, "unity.turnTimerRemainingSec", -1.0),
 			RefreshCost = ReadStateInt(state, "unity.refreshCost", -1),
-			Original = recommendation,
+			Original = recommendation.Data.Select((NeteaseBoxRecommendedAction a) => a.ActionName).ToArray(),
 			Replacement = "refresh"
 		});
-		Log?.Invoke($"超强AI3.0 后期推荐过早结束，尚有 {state.Gold} 枚铸币；按当前合法选项刷新一次，再请求新局面推荐。");
+		Log?.Invoke($"超强AI3.0 后期推荐过早结束，尚有 {state.Gold} 枚铸币，按当前合法选项刷新一次，再请求新局面推荐。");
 		return recommendation with
 		{
 			Data = new _003C_003Ez__ReadOnlySingleElementList<NeteaseBoxRecommendedAction>(new NeteaseBoxRecommendedAction
@@ -6258,6 +6554,57 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 		}
 	}
 
+	internal static int ResolveNativeDetectiveGuess(BattlegroundsGameState state, Dictionary<string, object?> request)
+	{
+		if (state.Phase != BattlegroundsPhase.Discover || state.DiscoverOptions.Count != 2 || !(request.GetValueOrDefault("turns") is object[] array) || array.Length != 1 || !(array[0] is Dictionary<string, object> dictionary) || !(dictionary.GetValueOrDefault("turn") is Dictionary<string, object> dictionary2) || !(dictionary.GetValueOrDefault("actions") is Dictionary<string, object>[] array2) || array2.Length != 1 || !(array2[0].GetValueOrDefault("choices") is Dictionary<string, object> dictionary3) || !(dictionary3.GetValueOrDefault("type") is string text) || !(text == "GENERAL") || !(dictionary3.GetValueOrDefault("source") is Dictionary<string, object> dictionary4) || !(dictionary4.GetValueOrDefault("CARD_ID") is string text2) || !(text2 == "BG23_HERO_303p2") || !(dictionary3.GetValueOrDefault("entities") is Dictionary<string, object>[] array3) || array3.Length != 2)
+		{
+			return 0;
+		}
+		int[] ids = array3.Select((Dictionary<string, object> c) => ReadInt(c, "ENTITY_ID")).ToArray();
+		if (ids[0] == ids[1] || ids.Any((int id) => id <= 0))
+		{
+			return 0;
+		}
+		int i = 0;
+		while (i < array3.Length)
+		{
+			string cardId = ReadString(array3[i], "CARD_ID");
+			if (string.IsNullOrEmpty(cardId) || !state.DiscoverOptions.Any((BattlegroundsEntity option) => ParseId(option.EntityId) == ids[i] && option.CardId == cardId))
+			{
+				return 0;
+			}
+			int num = i + 1;
+			i = num;
+		}
+		string text3 = Convert.ToString(dictionary2.GetValueOrDefault("NEXT_OPPONENT_PLAYER_ID"), CultureInfo.InvariantCulture);
+		Dictionary<string, object?> opponent;
+		Dictionary<string, object>[] lineup;
+		if (text3 != null && dictionary2.GetValueOrDefault("PLAYERS_STATE_INIT") is Dictionary<string, object> dictionary5)
+		{
+			object valueOrDefault = dictionary5.GetValueOrDefault(text3);
+			opponent = valueOrDefault as Dictionary<string, object>;
+			if (opponent != null)
+			{
+				lineup = opponent.GetValueOrDefault("RECENT_LINEUP") as Dictionary<string, object>[];
+				return ids[(Score(array3[1]) > Score(array3[0])) ? 1u : 0u];
+			}
+		}
+		return 0;
+		int Score(Dictionary<string, object> candidate)
+		{
+			Dictionary<string, object>[] array4 = lineup;
+			if (array4 == null || !array4.Any((Dictionary<string, object> c) => ReadString(c, "CARD_ID") == ReadString(candidate, "CARD_ID")))
+			{
+				if (!(opponent.GetValueOrDefault("HERO_POWER") is string text4) || !(text4 == "BG27_HERO_801p2") || ReadInt(candidate, "TECH_LEVEL") != 7)
+				{
+					return 0;
+				}
+				return 1;
+			}
+			return 2;
+		}
+	}
+
 	private static IReadOnlyDictionary<string, object?> GetNativeProjectedOptions(Dictionary<string, object?> request)
 	{
 		if (!(request.GetValueOrDefault("turns") is object[] source) || !(source.FirstOrDefault() is Dictionary<string, object> dictionary) || !(dictionary.GetValueOrDefault("actions") is Dictionary<string, object>[] source2) || !(source2.FirstOrDefault()?.GetValueOrDefault("options") is Dictionary<string, object> result))
@@ -6421,22 +6768,23 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 
 	internal static void ApplyNativeHeroPowerState(Dictionary<string, object?> payload, IReadOnlyList<Dictionary<string, object>> entities, int controller, bool useDuosPrimaryPower = false)
 	{
-		if (useDuosPrimaryPower)
+		Dictionary<string, object> dictionary = entities.FirstOrDefault((Dictionary<string, object> e) => ReadInt(e, "CONTROLLER") == controller && ReadString(e, "CARDTYPE") == "HERO_POWER" && ReadString(e, "ZONE") == "PLAY" && ReadString(e, "CARD_ID") == Convert.ToString(payload.GetValueOrDefault("HERO_POWER")));
+		if (useDuosPrimaryPower || ReadInt(dictionary, "ADDITIONAL_HERO_POWER_INDEX") > 0)
 		{
 			Dictionary<string, object> entity = entities.FirstOrDefault((Dictionary<string, object> e) => ReadInt(e, "CONTROLLER") == controller && ReadString(e, "CARDTYPE") == "PLAYER");
-			Dictionary<string, object> dictionary = FindById(entities, ReadInt(entity, "HERO_ENTITY"));
-			if (dictionary != null && ReadInt(dictionary, "CONTROLLER") == controller && ReadString(dictionary, "CARDTYPE") == "HERO" && ReadString(dictionary, "ZONE") == "PLAY")
+			Dictionary<string, object> dictionary2 = FindById(entities, ReadInt(entity, "HERO_ENTITY"));
+			if (dictionary2 != null && ReadInt(dictionary2, "CONTROLLER") == controller && ReadString(dictionary2, "CARDTYPE") == "HERO" && ReadString(dictionary2, "ZONE") == "PLAY")
 			{
-				Dictionary<string, object> dictionary2 = ResolveNativeCurrentHeroPower(entities, FindById(entities, ReadInt(dictionary, "HERO_POWER_ENTITY")));
-				if (dictionary2 != null && ReadInt(dictionary2, "CONTROLLER") == controller && ReadString(dictionary2, "CARDTYPE") == "HERO_POWER" && ReadString(dictionary2, "ZONE") == "PLAY" && ReadInt(dictionary2, "ADDITIONAL_HERO_POWER_INDEX") == 0)
+				Dictionary<string, object> dictionary3 = ResolveNativeCurrentHeroPower(entities, FindById(entities, ReadInt(dictionary2, "HERO_POWER_ENTITY")));
+				if (dictionary3 != null && ReadInt(dictionary3, "CONTROLLER") == controller && ReadString(dictionary3, "CARDTYPE") == "HERO_POWER" && ReadString(dictionary3, "ZONE") == "PLAY" && ReadInt(dictionary3, "ADDITIONAL_HERO_POWER_INDEX") == 0)
 				{
-					payload["HERO_POWER"] = ReadString(dictionary2, "CARD_ID");
+					dictionary = dictionary3;
+					payload["HERO_POWER"] = ReadString(dictionary3, "CARD_ID");
 					payload.Remove("HERO_POWER_ENCHANTMENT");
 				}
 			}
 		}
-		Dictionary<string, object> dictionary3 = entities.FirstOrDefault((Dictionary<string, object> e) => ReadInt(e, "CONTROLLER") == controller && ReadString(e, "CARDTYPE") == "HERO_POWER" && ReadString(e, "ZONE") == "PLAY" && ReadString(e, "CARD_ID") == Convert.ToString(payload.GetValueOrDefault("HERO_POWER")));
-		if (dictionary3 == null)
+		if (dictionary == null)
 		{
 			if (string.IsNullOrEmpty(Convert.ToString(payload.GetValueOrDefault("HERO_POWER"))) && !entities.Any((Dictionary<string, object> e) => ReadInt(e, "CONTROLLER") == controller && ReadString(e, "CARDTYPE") == "HERO_POWER" && ReadString(e, "ZONE") == "PLAY"))
 			{
@@ -6448,11 +6796,11 @@ public sealed class NeteaseDirectBattlegroundsRecommendationSource : INeteaseBox
 			}
 			return;
 		}
-		payload["HERO_POWER_COST"] = (dictionary3.ContainsKey("COST") ? ((object)ReadInt(dictionary3, "COST")) : null);
+		payload["HERO_POWER_COST"] = (dictionary.ContainsKey("COST") ? ((object)ReadInt(dictionary, "COST")) : null);
 		Dictionary<string, object> dictionary4 = new Dictionary<string, object>(StringComparer.Ordinal);
-		CopyNonZeroTags(dictionary4, dictionary3, NativeBoxHeroPowerTags);
+		CopyNonZeroTags(dictionary4, dictionary, NativeBoxHeroPowerTags);
 		payload["HERO_POWER_MECHANISM"] = dictionary4;
-		int powerId = ReadInt(dictionary3, "ENTITY_ID");
+		int powerId = ReadInt(dictionary, "ENTITY_ID");
 		AddWhenNotEmpty(payload, "HERO_POWER_ENCHANTMENT", (from e in entities
 			where ReadString(e, "CARDTYPE") == "ENCHANTMENT" && ReadString(e, "ZONE") == "PLAY" && ReadInt(e, "ATTACHED") == powerId && ReadString(e, "CARD_ID") == "TB_BaconShop_HP_022e"
 			orderby ReadInt(e, "ENTITY_ID")

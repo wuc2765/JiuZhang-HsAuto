@@ -1,21 +1,27 @@
 #!/usr/bin/env python3
 """Verify a release directory against clean/release-manifest.json.
 
-Phase 0 gate:
-- exact-set: expected (keep + replace) files must exist, no extra files
-- bundle extract: scan embedded HsAuto.dll / HsAuto.Core.dll, not the compressed exe
+Strict release gate:
+- exact-set: expected (keep + replace) files must exist, no extra or retired files
+- manifest count integrity: expected_count / keep / replace / remove match entries
+- bundle extract: scan embedded HsAuto.dll / HsAuto.Core.dll and every bundle entry
 - dual encoding: UTF-8/ASCII + UTF-16LE
 - official hash identity: own/generated/replace files must not equal official bytes
-- removed paths must be absent
+  (plus official plugin alias check when the rebuilt plugin has a neutral filename)
+- plugin-only retirement check: rebuilt plugin must not reference retired native/WebView DLLs
+- explicit anti-detection declaration check (D14): scoped strictly to @plugin, guarded by
+  NON_DECLARABLE, presence-verified, and docs-disclosure-verified
 - frontend/image checks
-- optional game directory check for legacy plugin copies
+- optional game directory check for legacy/retired plugin & runtime copies
 
 Use --audit to report but exit 0; default strict exits 1 on any violation.
 """
 import argparse, hashlib, json, os, shutil, subprocess, sys
 
 BANNED = [
-    "hsauto-update-", "hsauto-license-",
+    "gitee.com/maoge55", "1.12.236.140", "43.139.90.166",
+    "hsauto-update-2026-01", "hsauto-license-2026-01",
+    "1ZTmb5lwk5r6", "5lIOhIYsRw4Q",
     "HSAUTO_LICENSE_CAPABILITY", "HSAUTO_BRIDGE_SECRET", "HSAUTO_LICENSE_CLIENT_ID",
     "LicenseLeaseToken", "LicenseLeaseClaims", "LicenseFeatureFlags", "MachineFingerprint",
     "license-auth.bin", "TokenLogin", "login-credential.bin", "remote-control.bin",
@@ -25,12 +31,34 @@ BANNED = [
     "AttackInputMethodCorrection", "SendAttackInputMethod", "attack-input-method-correction",
     "卡密", "续费", "会员",
 ]
-# Optional private token list for local audits (never commit it):
-#   HSAUTO_BANNED_TOKENS_FILE=tools/banned-private.txt
-_private_banned = os.environ.get("HSAUTO_BANNED_TOKENS_FILE", "")
-if _private_banned and os.path.exists(_private_banned):
-    with open(_private_banned, encoding="utf-8") as _f:
-        BANNED += [line.strip() for line in _f if line.strip() and not line.lstrip().startswith("#")]
+NON_DECLARABLE = {
+    "gitee.com/maoge55", "1.12.236.140", "43.139.90.166",
+    "hsauto-update-2026-01", "hsauto-license-2026-01",
+    "1ZTmb5lwk5r6", "5lIOhIYsRw4Q",
+    "HSAUTO_LICENSE_CAPABILITY", "HSAUTO_BRIDGE_SECRET", "HSAUTO_LICENSE_CLIENT_ID",
+    "LicenseLeaseToken", "LicenseLeaseClaims", "LicenseFeatureFlags", "MachineFingerprint",
+    "license-auth.bin", "TokenLogin", "login-credential.bin", "remote-control.bin",
+    "炉石黑纱", "heisha", "HSD AI",
+    "frida-clr", "D:\\MYPROJECT", "HSAUTO_UPDATE_MANIFEST_URLS", "HsAuto.Watchdog",
+    "卡密", "续费", "会员",
+}
+BANNED_IN_PLUGIN = [
+    "hdt_v2.dll", "hsloader.dll", "hdt_v3.dll", "hswebcompat.dll",
+    "HSA_v3.dll", "heart_overlay1", "firestone.dll",
+    "hs_loader_imports", "hs_loader_rejections", "hs_loader_activate",
+]
+OFFICIAL_PLUGIN_ALIASES = {
+    "hdt.dll", "heart_overlay1.dll", "firestone.dll", "hsd.dll", "hsdk.dll", "hsmm.dll",
+}
+KNOWN_OFFICIAL_PLUGIN_SHA256 = {
+    # Official 0.9.97 firestone.dll SHA-256 (guarded even when --official points to 0.9.75 baseline)
+    "088a8ee5b46205ad2e50c94e84338b73685aafd90bba6eabd609a1e3e5b1cc6c",
+}
+RETIRED_AND_RESIDUE_NAMES = (
+    "hdt.dll", "hdt_v3.dll", "hsd.dll", "hsdk.dll", "hsmm.dll",
+    "hswebcompat.dll", "HSA_v3.dll", "heart_overlay1.dll", "firestone.dll",
+    "HsAuto.Watchdog.exe", "HsAuto.Updater.exe",
+)
 FRONTEND_BANNED = [
     "卡密", "续费卡密", "复制卡密", "更换卡密", "刷新卡密状态",
     "page-vip", "license", "vip", "炉石黑纱", "heisha", "HSD AI",
@@ -73,7 +101,62 @@ def count_token(data, token):
     return data.count(token.encode("utf-8")) + data.count(token.encode("utf-16le"))
 
 
-def scan_file(path, tokens, hits, declared, label):
+def resolve_plugin_rel(expected):
+    plugins = sorted(
+        p for p, m in expected.items()
+        if m.get("origin") == "generated"
+        and p.lower().endswith(".dll")
+        and p.lower() != "hsauto.dll"
+        and "/" not in p
+    )
+    return plugins
+
+
+def load_antidetection_declarations(decl_path, plugin_labels, violations, repo_root):
+    declared_map = {}
+    declared_meta = {}
+    if not decl_path:
+        return declared_map, declared_meta
+    if not os.path.exists(decl_path):
+        violations.append(("declarations-missing", decl_path))
+        return declared_map, declared_meta
+    data = json.load(open(decl_path, encoding="utf-8"))
+    banned_set = set(BANNED)
+    decisions_path = os.path.join(repo_root, "docs", "DECISIONS.md")
+    ext_deps_path = os.path.join(repo_root, "docs", "EXTERNAL-DEPENDENCIES.md")
+    decisions_txt = open(decisions_path, encoding="utf-8").read() if os.path.exists(decisions_path) else ""
+    ext_deps_txt = open(ext_deps_path, encoding="utf-8").read() if os.path.exists(ext_deps_path) else ""
+
+    for feat in data.get("features", []):
+        fid = feat.get("id", "")
+        decision = feat.get("decision", "")
+        scope = feat.get("scope", "anti-detection")
+        raw_labels = feat.get("allowed_labels", [])
+        resolved_labels = set()
+        for lbl in raw_labels:
+            if lbl == "@plugin":
+                resolved_labels.update(plugin_labels)
+            else:
+                resolved_labels.add(lbl)
+        if not resolved_labels.issubset(plugin_labels):
+            violations.append(("antidetection-label-not-plugin-scoped", f"{fid}:{sorted(resolved_labels - plugin_labels)}"))
+        if decision and decision not in decisions_txt:
+            violations.append(("antidetection-doc-missing-decision", f"{fid}:{decision}"))
+        if fid and fid not in ext_deps_txt:
+            violations.append(("antidetection-doc-missing-disclosure", fid))
+        for tok in feat.get("tokens", []):
+            if tok in NON_DECLARABLE:
+                violations.append(("antidetection-non-declarable-token", tok))
+                continue
+            if tok not in banned_set:
+                violations.append(("antidetection-token-not-in-banned", tok))
+                continue
+            declared_map.setdefault(tok, set()).update(resolved_labels)
+            declared_meta[tok] = f"declared anti-detection ({decision}: {scope})"
+    return declared_map, declared_meta
+
+
+def scan_file(path, tokens, hits, declared, label, antidetect_map=None, antidetect_meta=None, antidetect_seen=None):
     with open(path, "rb") as f:
         data = f.read()
     for t in tokens:
@@ -81,11 +164,19 @@ def scan_file(path, tokens, hits, declared, label):
         if n:
             allowed = DECLARED_EXTERNAL.get(t)
             reason = "declared external dependency"
+            is_antidetect = False
             if not (allowed and label in allowed):
                 allowed = DECLARED_LOCAL_CREDENTIALS.get(t)
                 reason = "declared local credential store"
+            if not (allowed and label in allowed) and antidetect_map:
+                allowed = antidetect_map.get(t)
+                if allowed and label in allowed:
+                    reason = (antidetect_meta or {}).get(t, "declared anti-detection")
+                    is_antidetect = True
             if allowed and label in allowed:
-                declared.append((label, t, n, reason))
+                declared.append((label, t, n, reason, is_antidetect))
+                if is_antidetect and antidetect_seen is not None:
+                    antidetect_seen[t] = antidetect_seen.get(t, 0) + n
             else:
                 hits.append((label, t, n))
 
@@ -99,19 +190,40 @@ def main():
     ap.add_argument("--hsbundle", required=True)
     ap.add_argument("--extract-dir", default="")
     ap.add_argument("--bundle-exe", default="", help="Optional exe whose embedded app assemblies are scanned instead of release/HsAuto.exe")
+    ap.add_argument("--declarations", default="", help="Optional anti-detection declarations JSON (D14)")
     ap.add_argument("--game-dir", default="")
     ap.add_argument("--audit", action="store_true")
     args = ap.parse_args()
 
     release = os.path.abspath(args.release)
-    manifest = json.load(open(args.manifest, encoding="utf-8"))
+    manifest_path = os.path.abspath(args.manifest)
+    repo_root = os.path.dirname(manifest_path)
+    manifest = json.load(open(manifest_path, encoding="utf-8"))
     official = os.path.abspath(args.official)
     violations = []
     warnings = []
 
-    # 1. exact set
+    # 1. exact set & manifest count consistency
     expected = {x["path"]: x for x in manifest["files"] if x["action"] in ("keep", "replace")}
     remove = {x["path"]: x for x in manifest["files"] if x["action"] == "remove"}
+    keep_cnt = sum(1 for x in manifest["files"] if x["action"] == "keep")
+    rep_cnt = sum(1 for x in manifest["files"] if x["action"] == "replace")
+    rem_cnt = sum(1 for x in manifest["files"] if x["action"] == "remove")
+    if manifest.get("expected_count") != len(expected):
+        violations.append(("manifest-expected-count-mismatch", f"{manifest.get('expected_count')} != {len(expected)}"))
+    counts = manifest.get("counts", {})
+    if counts and (counts.get("keep") != keep_cnt or counts.get("replace") != rep_cnt or counts.get("remove") != rem_cnt):
+        violations.append(("manifest-counts-mismatch", f"{counts} != keep={keep_cnt},replace={rep_cnt},remove={rem_cnt}"))
+
+    plugin_entries = resolve_plugin_rel(expected)
+    if len(plugin_entries) != 1:
+        violations.append(("manifest-plugin-count", f"expected 1 generated plugin dll, found {plugin_entries}"))
+    plugin_rel = plugin_entries[0] if plugin_entries else "hdt.dll"
+    plugin_labels = {plugin_rel, "release/" + plugin_rel, "bundle/" + plugin_rel}
+
+    antidetect_map, antidetect_meta = load_antidetection_declarations(args.declarations, plugin_labels, violations, repo_root)
+    antidetect_seen = {t: 0 for t in antidetect_map}
+
     actual = set()
     for dp, _, fs in os.walk(release):
         for f in fs:
@@ -131,6 +243,10 @@ def main():
             p = os.path.join(dp, f)
             rel = os.path.relpath(p, official).replace(os.sep, "/")
             official_hashes[rel] = sha256(p)
+    official_plugin_hashes = {
+        h for rel, h in official_hashes.items()
+        if os.path.basename(rel).lower() in OFFICIAL_PLUGIN_ALIASES
+    } | set(KNOWN_OFFICIAL_PLUGIN_SHA256)
     for p in sorted(actual):
         meta = expected.get(p)
         if not meta:
@@ -138,17 +254,22 @@ def main():
         full = os.path.join(release, p)
         if p in BANNED_IMAGES:
             violations.append(("banned-image", p))
-        if meta["origin"] in ("own", "generated") and p in official_hashes:
-            if sha256(full) == official_hashes[p]:
+        if meta["origin"] in ("own", "generated"):
+            cur_h = sha256(full)
+            if p in official_hashes and cur_h == official_hashes[p]:
                 violations.append(("official-identical", p))
+            if p == plugin_rel and cur_h in official_plugin_hashes:
+                violations.append(("official-plugin-identical", p))
         if meta["origin"] == "official-runtime" and p in official_hashes:
             if sha256(full) != official_hashes[p]:
                 warnings.append(("official-runtime-changed", p))
 
-    # 3. extract bundle and scan binaries
+    # 3. extract bundle and scan binaries (manifest-derived, zero hardcoded plugin gaps)
     scan_targets = []
     exe = os.path.abspath(args.bundle_exe) if args.bundle_exe else os.path.join(release, "HsAuto.exe")
-    if os.path.exists(exe):
+    if args.bundle_exe and not os.path.exists(exe):
+        violations.append(("bundle-exe-missing", exe))
+    elif os.path.exists(exe):
         if args.bundle_exe:
             print("bundle scan exe:", exe)
         extract = args.extract_dir or os.path.join(release, "_verify_bundle")
@@ -166,7 +287,6 @@ def main():
                     scan_targets.append(("bundle/" + name, p))
                 else:
                     violations.append(("bundle-entry-missing", name))
-            # Scan every remaining bundle entry, not just the two app assemblies.
             for dp, _, fs in os.walk(extract):
                 for f in fs:
                     p = os.path.join(dp, f)
@@ -174,25 +294,41 @@ def main():
                     if rel in ("HsAuto.dll", "HsAuto.Core.dll"):
                         continue
                     scan_targets.append(("bundle/" + rel, p))
-    for name in ("HsAuto.dll", "hdt.dll", "hdt_v3.dll", "HsAuto.Watchdog.exe", "HsAuto.Updater.exe"):
-        p = os.path.join(release, name)
+
+    root_scan = {
+        p for p in expected
+        if "/" not in p and p.lower().endswith((".dll", ".exe")) and p.lower() != "hsauto.exe"
+    }
+    seen_root = set()
+    for rel in sorted(root_scan | set(RETIRED_AND_RESIDUE_NAMES)):
+        p = os.path.join(release, rel)
         if os.path.exists(p):
-            scan_targets.append((name, p))
-    # Scan every other release binary (BepInEx runtime, helpers) as well.
+            scan_targets.append((rel, p))
+            seen_root.add(rel.lower())
+
     for dp, _, fs in os.walk(release):
         for f in fs:
             if not f.lower().endswith((".dll", ".exe")):
                 continue
             p = os.path.join(dp, f)
             rel = os.path.relpath(p, release).replace(os.sep, "/")
-            if rel in {"HsAuto.dll", "hdt.dll", "hdt_v3.dll", "HsAuto.Watchdog.exe", "HsAuto.Updater.exe", "HsAuto.exe"}:
+            if rel.lower() == "hsauto.exe" or rel.lower() in seen_root:
                 continue
             scan_targets.append(("release/" + rel, p))
 
     binary_hits = []
     binary_declared = []
+    plugin_retired_hits = []
     for label, p in scan_targets:
-        scan_file(p, BANNED, binary_hits, binary_declared, label)
+        scan_file(p, BANNED, binary_hits, binary_declared, label,
+                  antidetect_map=antidetect_map, antidetect_meta=antidetect_meta,
+                  antidetect_seen=antidetect_seen)
+        if label in plugin_labels:
+            scan_file(p, BANNED_IN_PLUGIN, plugin_retired_hits, [], label)
+
+    for tok, cnt in sorted(antidetect_seen.items()):
+        if cnt <= 0:
+            violations.append(("antidetection-declaration-not-present", tok))
 
     # 4. frontend text scan
     frontend_hits = []
@@ -212,43 +348,47 @@ def main():
                 if t in text:
                     frontend_hits.append((rel, t, text.count(t)))
 
-    # 5. game directory legacy plugin copies
+    # 5. game directory legacy / retired component copies
     game_hits = []
     if args.game_dir and os.path.isdir(args.game_dir):
+        legacy_game_names = {
+            "hdt.dll", "hsd.dll", "hsdk.dll", "hsmm.dll",
+            "hswebcompat.dll", "hdt_v3.dll", "hsa_v3.dll",
+            "heart_overlay1.dll", "firestone.dll",
+        }
         for sub in ("BepInEx\\plugins", "BepInEx\\patchers"):
             d = os.path.join(args.game_dir, sub)
             if not os.path.isdir(d):
                 continue
             for f in os.listdir(d):
-                if f.lower() in ("hsd.dll", "hsdk.dll", "hsmm.dll", "hswebcompat.dll"):
+                if f.lower() in legacy_game_names and f.lower() != plugin_rel.lower():
                     game_hits.append(os.path.join(sub, f))
-
-    def uniq(items):
-        seen = set(); out = []
-        for x in items:
-            if x not in seen:
-                seen.add(x); out.append(x)
-        return out
+        for retired_rel in ("BepInEx\\hsreplay\\hdt_v2.dll", "BepInEx\\native\\hsloader.dll"):
+            if os.path.exists(os.path.join(args.game_dir, retired_rel)):
+                game_hits.append(retired_rel)
 
     print("release:", release)
     print("expected:", len(expected), "actual:", len(actual))
     print("violations:", len(violations), "warnings:", len(warnings))
-    print("binary hits:", len(binary_hits), "declared:", len(binary_declared),
-          "frontend hits:", len(frontend_hits), "game hits:", len(game_hits))
+    print("binary hits:", len(binary_hits), "plugin retired hits:", len(plugin_retired_hits),
+          "declared:", len(binary_declared), "frontend hits:", len(frontend_hits), "game hits:", len(game_hits))
     for kind, path in violations:
         print("  VIOLATION", kind, path)
     for kind, path in warnings:
         print("  WARN", kind, path)
-    for label, tok, n, reason in binary_declared:
-        print("  DECLARED", label, repr(tok), n, "(" + reason + ")")
+    for label, tok, n, reason, is_ad in binary_declared:
+        tag = "DECLARED-ANTIDETECTION" if is_ad else "DECLARED"
+        print(" ", tag, label, repr(tok), n, "(" + reason + ")")
     for label, tok, n in binary_hits:
         print("  BINARY", label, repr(tok), n)
+    for label, tok, n in plugin_retired_hits:
+        print("  PLUGIN-RETIRED", label, repr(tok), n)
     for rel, tok, n in frontend_hits:
         print("  FRONTEND", rel, repr(tok), n)
     for p in game_hits:
         print("  GAME", p)
 
-    ok = not (violations or binary_hits or frontend_hits or game_hits)
+    ok = not (violations or binary_hits or plugin_retired_hits or frontend_hits or game_hits)
     if args.audit:
         print("AUDIT MODE: exit 0 (violations reported)")
         return 0

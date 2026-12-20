@@ -9,7 +9,6 @@ using System.IO.Pipes;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -18,6 +17,7 @@ using BepInEx;
 using BepInEx.Logging;
 using Blizzard.GameService.SDK.Client.Integration;
 using Blizzard.T5.Core;
+using Blizzard.T5.Game.Spells;
 using Blizzard.T5.Logging;
 using HarmonyLib;
 using Hearthstone.Progression;
@@ -64,6 +64,17 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		public string Error = "";
 	}
 
+	internal sealed class JourneySubmission
+	{
+		public int MissionId { get; set; }
+
+		public string State { get; set; }
+
+		public int NextMissionId { get; set; }
+
+		public long Deadline { get; set; }
+	}
+
 	private sealed class MainMenuReadiness
 	{
 		public bool activeGameplay { get; set; }
@@ -79,6 +90,10 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		public string startupPopupKind { get; set; } = "";
 
 		public bool ready { get; set; }
+
+		public bool reviewHub { get; set; }
+
+		public string reviewWait { get; set; } = "";
 
 		public bool rewardPending { get; set; }
 
@@ -1248,7 +1263,15 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 
 	private readonly Dictionary<long, DeckCompletion> _deckCompletions = new Dictionary<long, DeckCompletion>();
 
+	private readonly Dictionary<int, JourneySubmission> _journeySubmissions = new Dictionary<int, JourneySubmission>();
+
 	private string _pendingMainMenuRewardKey;
+
+	private int _openingBooster;
+
+	private string _openingSessionAccountId;
+
+	private int _openingRemaining;
 
 	private DateTime _nextQuestNoticeProbe;
 
@@ -1273,8 +1296,6 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 	private float _studioNextContentsRequest;
 
 	private const string DefaultPipeName = "HsAuto.UnityBridge";
-
-	private volatile bool _nativeInputActive;
 
 	private const string PluginVersion = "0.9.75";
 
@@ -1414,6 +1435,10 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 	private bool _newcomerRewardDrainInFlight;
 
 	private bool _setRotationReturnInFlight;
+
+	private BoxMenuButton _blockedRotationButton;
+
+	private float _blockedRotationSince;
 
 	private DateTimeOffset _newcomerPendingCraftingAt = DateTimeOffset.MinValue;
 
@@ -1651,7 +1676,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 				select item).ToArray();
 			List<object> list = new List<object>();
 			List<object> list2 = new List<object>();
-			List<int> list3 = new List<int>();
+			List<int> skipped = new List<int>();
 			MethodInfo method = manager.GetType().GetMethod("ClaimAchievementReward", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new Type[2]
 			{
 				typeof(int),
@@ -1669,7 +1694,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 				int num6 = ReadIntMember(obj6, "get_ID", 0);
 				if (num6 <= 0 || ReadBoolFromGetter(obj6, "get_IsLocked"))
 				{
-					list3.Add(num6);
+					skipped.Add(num6);
 				}
 				else
 				{
@@ -1697,7 +1722,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 						});
 						if (num7 <= 0)
 						{
-							list3.Add(num6);
+							skipped.Add(num6);
 							continue;
 						}
 					}
@@ -1729,7 +1754,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 					}
 				}
 			}
-			bool popupDismissed = rewardPopupDismissResult.Dismissed || rewardPopupDismissResult2.Dismissed || rewardPopupDismissResult3.Dismissed;
+			bool flag7 = rewardPopupDismissResult.Dismissed || rewardPopupDismissResult2.Dismissed || rewardPopupDismissResult3.Dismissed;
 			if (!flag2 && !rewardPopupDismissResult.Visible && !flag3 && !TryInvokeBool(instance2, "IsShowingReward") && !rewardPopupDismissResult3.Visible && !TryInvokeBool(obj, "IsShowingReward") && !TryInvokeBool(obj2, "IsShowingReward"))
 			{
 				object obj9;
@@ -1743,12 +1768,41 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 				}
 				obj9?.GetType().GetMethod("ShowNextReward", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new Type[1] { typeof(Action) }, null)?.Invoke(obj9, new object[1]);
 			}
-			bool cleanupPending = ((rewardPopupDismissResult.Visible || num + list.Count > 0) | flag4 | flag) || rewardPopupDismissResult3.Visible || TryInvokeBool(obj, "HasReward") || TryInvokeBool(obj, "IsShowingReward");
+			bool flag8 = TryInvokeBool(obj, "HasReward");
+			bool flag9 = TryInvokeBool(obj, "IsShowingReward");
+			bool flag10 = ((rewardPopupDismissResult.Visible | flag4 | flag) || rewardPopupDismissResult3.Visible) | flag8 | flag9;
+			bool cleanupPending = flag10 || num + list.Count > 0;
+			string awaitingOnly = null;
+			if (!flag2 && !flag10 && !flag7 && list.Count == 0 && num > 0 && array.Length - skipped.Count == num && !GameUtils.IsAnyTransitionActive())
+			{
+				PopupDisplayManager popupDisplay = PopupDisplayManager.Get();
+				if (popupDisplay != null && !popupDisplay.IsShowing)
+				{
+					DialogManager dialogManager = DialogManager.Get();
+					if (dialogManager != null && !dialogManager.ShowingDialog())
+					{
+						object loadingDialog = ReadMember(dialogManager, "m_loadingDialog");
+						if (loadingDialog is bool loading && !loading)
+						{
+							int[] awaitingIds = (from id in (from item in array
+									select ReadIntMember(item, "get_ID", 0) into id
+									where id > 0 && !skipped.Contains(id) && claiming.Contains(id)
+									select id).Distinct()
+								orderby id
+								select id).ToArray();
+							if (awaitingIds.Length == num)
+							{
+								awaitingOnly = text + ":" + string.Join(",", awaitingIds);
+							}
+						}
+					}
+				}
+			}
 			return BridgeResponse.Success(new
 			{
 				scene = text,
 				dryRun = flag2,
-				pendingCount = array.Length - list3.Count,
+				pendingCount = array.Length - skipped.Count,
 				claimedCount = list.Count,
 				claimed = list.ToArray(),
 				choices = list2.ToArray(),
@@ -1758,8 +1812,9 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 					locked = ReadBoolFromGetter(item, "get_IsLocked"),
 					points = ReadIntMember(item, "get_Points", 0)
 				}).ToArray() : null),
-				rewardQueue = TryInvokeBool(obj, "HasReward"),
-				showingReward = TryInvokeBool(obj, "IsShowingReward"),
+				rewardQueue = flag8,
+				showingReward = flag9,
+				awaitingOnly = awaitingOnly,
 				replacementPending = flag4,
 				replacementAccepted = rewardPopupDismissResult2.Dismissed,
 				replacementError = rewardPopupDismissResult2.Error,
@@ -1769,11 +1824,11 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 				rewardScrollVisible = rewardPopupDismissResult3.Visible,
 				levelRewardPending = flag,
 				rewardScrollError = rewardPopupDismissResult3.Error,
-				skipped = list3.ToArray(),
+				skipped = skipped.ToArray(),
 				inFlightCount = num + list.Count,
 				nativeClaimingCount = claiming.Count,
 				cleanupPending = cleanupPending,
-				popupDismissed = popupDismissed,
+				popupDismissed = flag7,
 				elapsedMs = stopwatch.ElapsedMilliseconds
 			});
 		}
@@ -2498,6 +2553,70 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		return BridgeResponse.Success(BuildBattlegroundsPartyState());
 	}
 
+	private static IEnumerator ConcealTimewarpRemainders(GameState game, ChoiceCardMgr manager, ChoiceCardMgr.ChoiceState offer, int selectedId)
+	{
+		BattlegroundsShopChoice shop = manager.GetBattlegroundsShopChoice();
+		GameEntity gameEntity = game.GetGameEntity();
+		int turn = game.GetTurn();
+		List<(Card Card, Entity Entity, Actor Actor)> pending = new List<(Card, Entity, Actor)>(offer.m_cards.Count);
+		foreach (Card card in offer.m_cards)
+		{
+			if (card == null)
+			{
+				continue;
+			}
+			Entity entity = card.GetEntity();
+			if (entity == null || entity.GetEntityId() == selectedId)
+			{
+				continue;
+			}
+			Actor actor = card.GetActor();
+			if (actor != null && card.GetZone() is ZonePlay zone && (int)zone.m_Side == 5)
+			{
+				pending.Add((card, entity, actor));
+			}
+		}
+		float deadline = Time.realtimeSinceStartup + 4f;
+		while (pending.Count != 0)
+		{
+			yield return null;
+			if (Time.realtimeSinceStartup >= deadline || game == null || game != GameState.Get() || game.IsGameOver() || game.GetGameEntity() != gameEntity || game.GetTurn() != turn || manager == null || manager != ChoiceCardMgr.Get() || manager.GetBattlegroundsShopChoice() != shop)
+			{
+				break;
+			}
+			ChoiceCardMgr.ChoiceState friendlyChoiceState = manager.GetFriendlyChoiceState();
+			if (friendlyChoiceState != null && friendlyChoiceState.m_isShopChoice && friendlyChoiceState != offer)
+			{
+				break;
+			}
+			if (shop.IsShopChoiceActive() || friendlyChoiceState == offer)
+			{
+				continue;
+			}
+			for (int num = pending.Count - 1; num >= 0; num--)
+			{
+				(Card val, Entity val2, Actor val3) = pending[num];
+				if (val != null && val2 != null && val3 != null && val.GetEntity() == val2 && val2.GetCard() == val && val.GetActor() == val3 && val3.GetCard() == val)
+				{
+					Zone zone = val.GetZone();
+					if (zone is ZonePlay && (int)zone.m_Side == 5 && (int)val2.GetZone() == 6 && (friendlyChoiceState == null || !friendlyChoiceState.m_cards.Contains(val)))
+					{
+						ISpell customSpawnSpellOverride = val.GetCustomSpawnSpellOverride();
+						if (customSpawnSpellOverride != null && customSpawnSpellOverride.IsActive())
+						{
+							continue;
+						}
+						if (!val.IsShown() && val3.IsShown())
+						{
+							val3.Hide();
+						}
+					}
+				}
+				pending.RemoveAt(num);
+			}
+		}
+	}
+
 	private static bool IsNativeBattlegroundsTutorial()
 	{
 		object instance = InvokeStaticNoArg("GameMgr", "Get");
@@ -2923,6 +3042,189 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		}
 	}
 
+	private BridgeResponse ContinueJourney(BridgeRequest request)
+	{
+		bool dryRun = GetBool(request.ArgumentsJson, "dryRun", defaultValue: false);
+		if (!dryRun && SeasonalRequestExpired(request))
+		{
+			return BridgeResponse.Success(new { expired = true });
+		}
+		if (!IsPreMatchRewardSceneSafe())
+		{
+			return BridgeResponse.Success(new { unsafeToStart = true });
+		}
+		if (!IsNetworkLoggedIn())
+		{
+			return BridgeResponse.Failure("Journey account is not logged in.");
+		}
+
+		try
+		{
+			SpjManager manager = SpjManager.Get();
+			var storiesById = manager?.GetNetCacheSpjState()?.Stories;
+			if (storiesById == null)
+			{
+				return BridgeResponse.Success(new { ready = false });
+			}
+
+			var stories = storiesById.Values.OrderBy(story => story.StoryId).ToArray();
+			if (dryRun)
+			{
+				return BridgeResponse.Success(new
+				{
+					ready = true,
+					scene = InvokeNoArg(InvokeStaticNoArg("SceneMgr", "Get"), "GetMode")?.ToString(),
+					expectingUpdate = manager.IsExpectingStateUpdate(),
+					stories = stories.Select(story =>
+					{
+						DbfLocValue name = GameDbf.SpjMission.GetRecord(story.MissionId)?.Name;
+						return new
+						{
+							storyId = story.StoryId,
+							missionId = story.MissionId,
+							state = story.MissionState.ToString(),
+							active = SpjUtils.IsStoryEventActive(story.StoryId),
+							name = name == null ? "" : (string)name,
+							stats = story.Stats?.Select(progress => new
+							{
+								statId = progress.StatId,
+								value = progress.Value
+							}).ToArray(),
+							nextMissionIds = SpjUtils.TryGetNextMission(story, out var nextMissions)
+								? nextMissions.Select(mission => mission.ID).ToArray()
+								: Array.Empty<int>(),
+							pendingRewards = story.PendingRewards?.Count ?? 0
+						};
+					}).ToArray()
+				});
+			}
+
+			long deadline = GetLong(request.ArgumentsJson, "deadlineUnixMs", 0L);
+			int confirmedCount = 0;
+			bool waitingForCurrentDeadline = false;
+			bool waitingForEarlierDeadline = false;
+			foreach (NetCache.SpjStoryState story in stories)
+			{
+				if (!_journeySubmissions.TryGetValue(story.StoryId, out var submission))
+				{
+					continue;
+				}
+
+				string state = story.MissionState.ToString();
+				if (story.MissionId == submission.MissionId && state == submission.State)
+				{
+					waitingForCurrentDeadline |= submission.Deadline == deadline;
+					waitingForEarlierDeadline |= submission.Deadline != deadline;
+					continue;
+				}
+
+				bool acknowledged = submission.NextMissionId == 0
+					? story.MissionId == submission.MissionId && state is "SELECTION_AVAILABLE" or "COMPLETED" or "FINALIZED"
+					: story.MissionId == submission.NextMissionId && state is not ("INVALID" or "SELECTION_AVAILABLE");
+				if (acknowledged)
+				{
+					confirmedCount++;
+				}
+				_journeySubmissions.Remove(story.StoryId);
+			}
+
+			foreach (NetCache.SpjStoryState story in stories)
+			{
+				if (_journeySubmissions.ContainsKey(story.StoryId) || story.MissionId <= 0 || !SpjUtils.IsStoryEventActive(story.StoryId))
+				{
+					continue;
+				}
+
+				string state = story.MissionState.ToString();
+				bool completeMission = state == "COMPLETION_AVAILABLE_SUCCESS" && SpjUtils.IsMissionEventActive(story.MissionId);
+				int nextMissionId = 0;
+				if (state == "SELECTION_AVAILABLE" && SpjUtils.TryGetNextMission(story, out var nextMissions)
+					&& nextMissions.Count > 0 && nextMissions[0] != null && SpjUtils.IsMissionEventActive(nextMissions[0].ID))
+				{
+					nextMissionId = nextMissions[0].ID;
+				}
+				if (!completeMission && nextMissionId == 0)
+				{
+					continue;
+				}
+				if (manager.IsExpectingStateUpdate())
+				{
+					return BridgeResponse.Success(new { ready = true, done = false, confirmedCount });
+				}
+				if (_journeySubmissions.Count >= 32)
+				{
+					return BridgeResponse.Failure("Too many unconfirmed journey requests; skipping.");
+				}
+				if (SeasonalRequestExpired(request))
+				{
+					return BridgeResponse.Success(new { expired = true, confirmedCount });
+				}
+				if (!IsPreMatchRewardSceneSafe())
+				{
+					return BridgeResponse.Success(new { unsafeToStart = true });
+				}
+
+				// An exception from the send can leave its outcome unknown. Wait for a state change before retrying.
+				_journeySubmissions[story.StoryId] = new JourneySubmission
+				{
+					MissionId = story.MissionId,
+					State = state,
+					NextMissionId = nextMissionId,
+					Deadline = deadline
+				};
+				if (completeMission)
+				{
+					manager.SendMissionCompleteRequest(story.MissionId);
+				}
+				else
+				{
+					manager.SendConfirmMissionSelectRequest(story.StoryId, nextMissionId);
+				}
+
+				return BridgeResponse.Success(new
+				{
+					ready = true,
+					done = false,
+					confirmedCount,
+					submitted = completeMission ? "complete" : "select-first",
+					storyId = story.StoryId,
+					missionId = story.MissionId,
+					nextMissionId
+				});
+			}
+
+			RewardPresenter rewardPresenter = manager.GetRewardPresenter();
+			if (rewardPresenter != null && (rewardPresenter.HasReward() || rewardPresenter.IsShowingReward()))
+			{
+				if (SeasonalRequestExpired(request))
+				{
+					return BridgeResponse.Success(new { expired = true, confirmedCount });
+				}
+				if (!IsPreMatchRewardSceneSafe())
+				{
+					return BridgeResponse.Success(new { unsafeToStart = true });
+				}
+				if (!DismissRewardScrollPopupCore(requireInitialized: true).Visible && !rewardPresenter.IsShowingReward())
+				{
+					rewardPresenter.ShowNextReward(null);
+				}
+				return BridgeResponse.Success(new { ready = true, done = false, confirmedCount, cleanupPending = true });
+			}
+
+			return BridgeResponse.Success(new
+			{
+				ready = true,
+				done = !waitingForCurrentDeadline,
+				confirmedCount,
+				uncertain = waitingForEarlierDeadline
+			});
+		}
+		catch (Exception ex)
+		{
+			return BridgeResponse.Failure(ex.GetBaseException().Message);
+		}
+	}
+
 	private BridgeResponse ClaimLoanerDeck(int templateId)
 	{
 		if (IsActiveGameInProgress() || !IsNetworkLoggedIn() || !ReadMainMenuReadiness().ready)
@@ -2999,7 +3301,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		return null;
 	}
 
-	private MainMenuReadiness ReadMainMenuReadiness()
+	private MainMenuReadiness ReadMainMenuReadiness(bool finalReview = false)
 	{
 		MainMenuReadiness mainMenuReadiness = new MainMenuReadiness
 		{
@@ -3037,7 +3339,15 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		goto IL_0141;
 		IL_0141:
 		mainMenuReadiness.ready = (byte)ready != 0;
-		if (!mainMenuReadiness.ready && (IsStartScreenBoxState(mainMenuReadiness.boxState) || mainMenuReadiness.scene == "LOGIN"))
+		CardListPopup cardNotice = CurrentCardNotice();
+		if (cardNotice != null)
+		{
+			mainMenuReadiness.ready = false;
+			mainMenuReadiness.startupPending = true;
+			mainMenuReadiness.startupPopupKind = "CardListPopup";
+			mainMenuReadiness.startupPopupId = cardNotice.GetInstanceID();
+		}
+		else if (!mainMenuReadiness.ready && (IsStartScreenBoxState(mainMenuReadiness.boxState) || mainMenuReadiness.scene == "LOGIN"))
 		{
 			Component component2 = FindStartupBlockingPopup();
 			mainMenuReadiness.startupPopupId = ((!(component2 == null)) ? component2.GetInstanceID() : 0);
@@ -3045,7 +3355,37 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 			mainMenuReadiness.startScreen = component2 == null && (mainMenuReadiness.boxState == "PRESS_START" || FindChinaStartClickTarget() != null);
 			mainMenuReadiness.startupPending = !mainMenuReadiness.startScreen;
 		}
-		if (mainMenuReadiness.ready)
+		if (finalReview)
+		{
+			string reviewWait;
+			if (mainMenuReadiness.scene != "HUB")
+			{
+				reviewWait = "尚未返回大厅";
+			}
+			else if (!IsNetworkLoggedIn())
+			{
+				reviewWait = "尚未确认登录";
+			}
+			else if (!(TryInvokeNoArgValue(instance, "IsSceneLoaded") is bool loaded && loaded))
+			{
+				reviewWait = "场景尚未加载完成";
+			}
+			else if (!(TryInvokeNoArgValue(instance, "IsTransitionNowOrPending") is bool pending) || pending)
+			{
+				reviewWait = "场景正在切换或状态未知";
+			}
+			else
+			{
+				reviewWait = "";
+			}
+			mainMenuReadiness.reviewWait = reviewWait;
+			mainMenuReadiness.reviewHub = mainMenuReadiness.reviewWait.Length == 0;
+			if (mainMenuReadiness.reviewHub && !mainMenuReadiness.ready)
+			{
+				mainMenuReadiness.reviewWait = ((mainMenuReadiness.boxState != "HUB_WITH_DRAWER") ? "大厅抽屉未就绪" : "界面过渡尚未结束");
+			}
+		}
+		if (mainMenuReadiness.ready || mainMenuReadiness.reviewHub)
 		{
 			object instance2 = InvokeNoArg(GetRewardTrackManager(), "GetRewardPresenter");
 			mainMenuReadiness.rewardPending = TryInvokeBool(instance2, "HasReward") || TryInvokeBool(instance2, "IsShowingReward");
@@ -3056,18 +3396,10 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 
 	private static Component FindStartupBlockingPopup()
 	{
-		GameObject gameObject = GameObject.Find("/OverlayUI(Clone)/UICanvasHeightScale/Center/CardListPopup(Clone)");
-		if (gameObject != null && gameObject.activeInHierarchy)
+		SetRotationNewPlayerPopup notice = FindSetRotationNewPlayerNotice();
+		if (notice != null)
 		{
-			Component component = gameObject.GetComponents<Component>().FirstOrDefault((Component c) => c != null && c.GetType().Name == "CardListPopup");
-			if (component != null)
-			{
-				object obj = InvokeNoArg(component, "IsShown");
-				if (obj is bool && (bool)obj)
-				{
-					return component;
-				}
-			}
+			return notice;
 		}
 		Component component2 = FindCardReplacementPopup();
 		if (component2 != null)
@@ -3152,6 +3484,10 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 			}
 			return bridgeResponse;
 		}
+		if (mainMenuReadiness.startupPopupKind == "CardListPopup")
+		{
+			return AcknowledgeCardNotice(mainMenuReadiness.startupPopupId);
+		}
 		Component component = FindStartupBlockingPopup();
 		if (component == null || component.GetInstanceID() != mainMenuReadiness.startupPopupId)
 		{
@@ -3160,29 +3496,39 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 				deferred = true
 			});
 		}
-		if (mainMenuReadiness.startupPopupKind == "RedundantNDEPopup")
+		return DismissKnownStartupPopup(component);
+	}
+
+	private BridgeResponse DismissKnownStartupPopup(Component popup)
+	{
+		string name = popup.GetType().Name;
+		if (popup is SetRotationNewPlayerPopup notice)
+		{
+			return BridgeResponse.Success(ToRewardPopupDismissPayload(DismissSetRotationNewPlayerNotice(notice)));
+		}
+		if (name == "RedundantNDEPopup")
 		{
 			return BridgeResponse.Success(ToRewardPopupDismissPayload(TryAcceptCardReplacementPopup()));
 		}
-		if (component is CardBackReward reward)
+		if (popup is CardBackReward reward)
 		{
 			return BridgeResponse.Success(ToRewardPopupDismissPayload(DismissCardBackReward(reward)));
 		}
-		if (mainMenuReadiness.startupPopupKind == "RewardScroll")
+		if (name == "RewardScroll")
 		{
 			return BridgeResponse.Success(ToRewardPopupDismissPayload(DismissRewardScrollPopupCore(requireInitialized: true)));
 		}
 		string methodName = null;
 		string error = null;
-		GameObject gameObject = component.transform.Find("OkayButton")?.gameObject;
+		GameObject gameObject = popup.transform.Find("OkayButton")?.gameObject;
 		if (gameObject != null && gameObject.activeInHierarchy)
 		{
 			methodName = TryInvokePegUiPressRelease(gameObject) ?? TryInvokePegUiClick(gameObject);
 		}
-		if (methodName == null && mainMenuReadiness.startupPopupKind != "CardListPopup")
+		if (methodName == null)
 		{
-			string text = ((mainMenuReadiness.startupPopupKind == "MessageModal") ? "OnClosePressed" : "Hide");
-			if (!TryInvokeZeroArgMethod(component, text, out methodName, out error))
+			string text = ((name == "MessageModal") ? "OnClosePressed" : "Hide");
+			if (!TryInvokeZeroArgMethod(popup, text, out methodName, out error))
 			{
 				methodName = null;
 			}
@@ -3191,9 +3537,212 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		{
 			visible = true,
 			dismissed = (methodName != null),
-			kind = mainMenuReadiness.startupPopupKind,
+			kind = name,
 			method = (methodName ?? ""),
 			error = (error ?? "")
+		});
+	}
+
+	private static CardListPopup CurrentCardNotice()
+	{
+		try
+		{
+			object dialogManager = InvokeStaticNoArg("DialogManager", "Get");
+			if (dialogManager == null)
+			{
+				return null;
+			}
+			CardListPopup popup = ReadMember(dialogManager, "m_currentDialog") as CardListPopup;
+			if (popup == null || popup.gameObject == null || !popup.gameObject.activeInHierarchy)
+			{
+				return null;
+			}
+			return popup;
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	private BridgeResponse AcknowledgeCardNotice(int expectedId)
+	{
+		CardListPopup popup = CurrentCardNotice();
+		if (popup == null || popup.GetInstanceID() != expectedId || IsActiveGameInProgress())
+		{
+			return BridgeResponse.Success(new
+			{
+				deferred = true
+			});
+		}
+		UIBButton okayButton = popup.m_okayButton;
+		if (!((DialogBase)popup).IsShown() || okayButton == null || !okayButton.isActiveAndEnabled || !okayButton.transform.IsChildOf(popup.transform) || !((PegUIElement)okayButton).IsEnabled() || !((PegUIElement)okayButton).IsEnabled((UIEventType)0) || !((PegUIElement)okayButton).IsEnabled((UIEventType)2))
+		{
+			return BridgeResponse.Success(new
+			{
+				visible = true,
+				dismissed = false,
+				pending = true,
+				kind = "CardListPopup"
+			});
+		}
+		((PegUIElement)okayButton).TriggerPress();
+		if (CurrentCardNotice() == popup && ((DialogBase)popup).IsShown() && okayButton != null)
+		{
+			((PegUIElement)okayButton).TriggerRelease();
+		}
+		bool dismissed = popup == null || !((DialogBase)popup).IsShown();
+		return BridgeResponse.Success(new
+		{
+			visible = true,
+			dismissed = dismissed,
+			pending = !dismissed,
+			kind = "CardListPopup",
+			method = "CardListPopup.m_okayButton.TriggerPress+TriggerRelease"
+		});
+	}
+
+	private bool CollectionSessionMatches(BridgeRequest request, bool requireHub)
+	{
+		SceneMgr scene = SceneMgr.Get();
+		if (scene == null || scene.IsTransitionNowOrPending() || !scene.IsSceneLoaded() || !IsNetworkLoggedIn() || IsActiveGameInProgress() || GetInt(request.ArgumentsJson, "processId", 0) != _gameProcessId || string.IsNullOrEmpty(NativeLoginStatus.SessionAccountId) || GetString(request.ArgumentsJson, "accountId") != NativeLoginStatus.SessionAccountId)
+		{
+			return false;
+		}
+		SceneMgr.Mode mode = scene.GetMode();
+		if ((int)mode != 3)
+		{
+			if (!requireHub)
+			{
+				if ((int)mode != 7 && (int)mode != 15)
+				{
+					return (int)mode == 10;
+				}
+				return true;
+			}
+			return false;
+		}
+		return true;
+	}
+
+	private BridgeResponse HandleManualPacks(BridgeRequest request)
+	{
+		if (!CollectionSessionMatches(request, requireHub: true))
+		{
+			return BridgeResponse.Failure("账号或主界面已变化，开包已停止。");
+		}
+		NetCache netCache = NetCache.Get();
+		NetCache.NetCacheBoosters boosters = netCache == null ? null : netCache.GetNetObject<NetCache.NetCacheBoosters>();
+		EventTimingManager clock = EventTimingManager.Get();
+		if (boosters == null || boosters.BoosterStacks == null || clock == null)
+		{
+			return BridgeResponse.Failure("卡包库存尚未就绪。");
+		}
+		if (NativeLoginStatus.SessionAccountId != _openingSessionAccountId)
+		{
+			_openingBooster = 0;
+		}
+		if (_openingBooster > 0)
+		{
+			NetCache.BoosterStack boosterStack = boosters.GetBoosterStack(_openingBooster);
+			if (boosterStack == null || boosterStack.Count <= _openingRemaining)
+			{
+				_openingBooster = 0;
+			}
+		}
+		NetCache.NetCacheFeatures features = netCache.GetNetObject<NetCache.NetCacheFeatures>();
+		PackBatchLimits limits = new PackBatchLimits(features != null && features.MassPackOpeningEnabled, features != null ? features.MassPackOpeningPackLimit : 0, features != null ? features.MassPackOpeningGoldenPackLimit : 0, features != null && features.MassCatchupPackOpeningEnabled, features != null ? features.MassCatchupPackOpeningPackLimit : 0, features != null ? features.MassPackOpeningHooverChunkSize : 0);
+		var array = (from p in (from s in boosters.BoosterStacks
+				where s.Id > 0 && s.Id != 629 && s.Count > 0
+				select new
+				{
+					stack = s,
+					record = GameDbf.Booster.GetRecord(s.Id)
+				}).Where(p => p.record != null && !p.record.IsUpcoming && clock.IsEventActive(p.record.OpenPackEvent))
+			orderby p.stack.Id
+			select new
+			{
+				id = p.stack.Id,
+				count = p.stack.Count,
+				name = BoosterPackUtils.GetBoosterPackName(p.record),
+				isCatchup = p.record.IsCatchupPack,
+				batchSize = limits.Next(p.stack.Count, p.record.Premium == 1, p.record.IsCatchupPack)
+			}).ToArray();
+		if (string.Equals(request.Command, "openablePacks", StringComparison.OrdinalIgnoreCase))
+		{
+			return BridgeResponse.Success(new
+			{
+				stacks = array,
+				pending = (_openingBooster != 0),
+				limits = limits
+			});
+		}
+		int id = GetInt(request.ArgumentsJson, "boosterId", 0);
+		var anon = array.FirstOrDefault(s => s.id == id);
+		if (_openingBooster != 0 || anon == null || anon.count != GetInt(request.ArgumentsJson, "expectedCount", -1) || anon.batchSize != GetInt(request.ArgumentsJson, "batchSize", -1) || (!anon.isCatchup && array.Any(s => s.isCatchup)) || array.Sum(s => s.count) != GetInt(request.ArgumentsJson, "expectedTotal", -1) || !ReadMainMenuReadiness().ready)
+		{
+			return BridgeResponse.Failure("库存或主界面已变化，或上次开包尚未确认。请核对后重试。");
+		}
+		try
+		{
+			_openingBooster = id;
+			_openingRemaining = anon.count - anon.batchSize;
+			_openingSessionAccountId = NativeLoginStatus.SessionAccountId;
+			BoosterPackUtils.OpenBooster(id, anon.batchSize);
+		}
+		catch
+		{
+			_openingBooster = 0;
+			throw;
+		}
+		return BridgeResponse.Success(new
+		{
+			submitted = true,
+			batchSize = anon.batchSize
+		});
+	}
+
+	private BridgeResponse ReadExpansionCollection(BridgeRequest request)
+	{
+		if (!CollectionSessionMatches(request, GetBool(request.ArgumentsJson, "requireHub", defaultValue: true)))
+		{
+			return BridgeResponse.Failure("请在炉石主界面稳定后刷新收藏。");
+		}
+		CollectionManager manager = CollectionManager.Get();
+		EventTimingManager clock = EventTimingManager.Get();
+		if (manager == null || !manager.IsFullyLoaded() || clock == null)
+		{
+			return BridgeResponse.Failure("卡牌收藏尚未就绪。");
+		}
+		BoosterDbfRecord boosterRecord = (from b in GameDbf.Booster.GetRecords().Where((BoosterDbfRecord b) => b.LatestExpansionOrder > 0 && b.CardSetId > 0 && !b.IsUpcoming && !b.IsCatchupPack && b.Premium <= 0 && clock.IsEventActive(b.OpenPackEvent))
+			orderby b.LatestExpansionOrder descending
+			select b).FirstOrDefault((BoosterDbfRecord b) =>
+		{
+			CardSetDbfRecord record = GameDbf.CardSet.GetRecord(b.CardSetId);
+			return record != null && record.IsCollectible && !record.IsCoreCardSet && clock.IsEventActive(record.ContentLaunchEvent);
+		});
+		if (boosterRecord == null)
+		{
+			return BridgeResponse.Failure("暂时无法确定已上线的扩展包。");
+		}
+		List<object> list = new List<object>();
+		foreach (CollectibleCard allCard in manager.GetAllCards())
+		{
+			if (allCard != null && (int)allCard.Set == boosterRecord.CardSetId && !allCard.IsHeroSkin && !allCard.IsMercenaryAbility && GameUtils.IsCardGameplayEventActive(allCard.CardId))
+			{
+				list.Add(new
+				{
+					name = allCard.Name,
+					rarity = (int)allCard.Rarity,
+					owned = (allCard.OwnedCount > 0)
+				});
+			}
+		}
+		return BridgeResponse.Success(new
+		{
+			setId = boosterRecord.CardSetId,
+			name = BoosterPackUtils.GetBoosterPackName(boosterRecord),
+			cards = list
 		});
 	}
 
@@ -3352,6 +3901,10 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 
 	private void ReadReturningStartupReadiness(MainMenuReadiness state)
 	{
+		if (state.scene != "HUB" || state.boxState != "SET_ROTATION" || state.startupPending)
+		{
+			_blockedRotationButton = null;
+		}
 		object instance = InvokeStaticNoArg("ReturningPlayerMgr", "Get");
 		state.returningPlayerStatus = ReadMember(instance, "m_returningPlayerStatus")?.ToString() ?? "";
 		object obj = ReadMember(instance, "IsInReturningPlayerMode");
@@ -3369,7 +3922,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 			state.ready = false;
 		}
 		state.returningStartupPending = state.isReturningPlayer && !state.startScreen && (state.returningWelcomeBannerId != 0 || state.startupPending || state.boxState.StartsWith("SET_ROTATION", StringComparison.Ordinal) || text == "READY" || _setRotationReturnInFlight || (state.atMainMenu && !state.ready));
-		state.returningStage = $"{state.boxState}:{text}:{state.startupPopupId}:{_setRotationReturnInFlight}:welcome={state.returningWelcomeBannerId}";
+		state.returningStage = $"{state.boxState}:{text}:{state.startupPopupId}:{_setRotationReturnInFlight}:welcome={state.returningWelcomeBannerId}:scene={state.scene}";
 	}
 
 	private object ReadReturningPlayerState()
@@ -3387,6 +3940,10 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 				deferred = true,
 				isReturningPlayer = mainMenuReadiness.isReturningPlayer
 			});
+		}
+		if (mainMenuReadiness.startupPopupKind == "CardListPopup")
+		{
+			return AcknowledgeCardNotice(mainMenuReadiness.startupPopupId);
 		}
 		if (mainMenuReadiness.returningWelcomeBannerId != 0)
 		{
@@ -3417,6 +3974,37 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 				dismissed = false,
 				kind = "ReturningWelcomeBanner"
 			});
+		}
+		string boxState = mainMenuReadiness.boxState;
+		if (boxState == "SET_ROTATION" || boxState == "SET_ROTATION_LOADING")
+		{
+			PopupDisplayManager popupDisplay = PopupDisplayManager.Get();
+			if (popupDisplay != null && popupDisplay.IsShowing)
+			{
+				object currentDialog = ReadMember(DialogManager.Get(), "m_currentDialog");
+				LuckyDrawEventDialog luckyDraw = currentDialog as LuckyDrawEventDialog;
+				if (luckyDraw != null && ((DialogBase)luckyDraw).IsShown())
+				{
+					_blockedRotationButton = null;
+					((DialogBase)luckyDraw).Hide();
+					return BridgeResponse.Success(new
+					{
+						visible = true,
+						dismissed = !((DialogBase)luckyDraw).IsShown(),
+						kind = "LuckyDrawEventDialog"
+					});
+				}
+				DialogManager dialogManager = DialogManager.Get();
+				if (dialogManager != null && !dialogManager.ShowingDialog())
+				{
+					Component startupPopup = FindStartupBlockingPopup();
+					if (startupPopup != null)
+					{
+						_blockedRotationButton = null;
+						return DismissKnownStartupPopup(startupPopup);
+					}
+				}
+			}
 		}
 		SetRotationTransitionResult setRotationTransitionResult = TryHandleSetRotationTransitionCore();
 		if (setRotationTransitionResult.Failed)
@@ -3885,6 +4473,34 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		}
 	}
 
+	private static SetRotationNewPlayerPopup FindSetRotationNewPlayerNotice()
+	{
+		GameObject gameObject = GameObject.Find("/OverlayUI(Clone)/UICanvasHeightScale/Center/SetRotationNewPlayerPopup(Clone)");
+		if (gameObject == null || !gameObject.activeInHierarchy)
+		{
+			return null;
+		}
+
+		SetRotationNewPlayerPopup notice = gameObject.GetComponent<SetRotationNewPlayerPopup>();
+		return notice != null && notice.IsShown() ? notice : null;
+	}
+
+	private RewardPopupDismissResult DismissSetRotationNewPlayerNotice(SetRotationNewPlayerPopup notice)
+	{
+		var result = new RewardPopupDismissResult { Kind = "SetRotationNewPlayerPopup" };
+		if (IsActiveGameInProgress() || notice == null)
+		{
+			return result;
+		}
+
+		result.Visible = true;
+		notice.Hide();
+		result.Dismissed = true;
+		result.Method = "SetRotationNewPlayerPopup.Hide";
+		result.Target = Describe(notice.gameObject, includeComponents: false);
+		return result;
+	}
+
 	private RewardPopupDismissResult DismissRotatedBoostersPopup()
 	{
 		RewardPopupDismissResult rewardPopupDismissResult = new RewardPopupDismissResult
@@ -4340,15 +4956,6 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		return rewardPopupDismissResult;
 	}
 
-	[DllImport("hdt_v2.dll", EntryPoint = "hs_loader_imports")]
-	private static extern int NativeLoaderImports();
-
-	[DllImport("hdt_v2.dll", EntryPoint = "hs_loader_rejections")]
-	private static extern int NativeLoaderRejections();
-
-	[DllImport("hdt_v2.dll", EntryPoint = "hs_loader_activate")]
-	private static extern void ActivateNativeInputLoader();
-
 	private void Awake()
 	{
 		if (ProcessDiagnosticLoggingPolicy.IsEnabledFromEnvironment())
@@ -4380,6 +4987,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		{
 			Logger.LogWarning("Native visual preview unavailable: " + ex.GetBaseException().Message);
 		}
+		AttackInputMethodCorrection.InitializeFromEnvironment(Logger);
 		try
 		{
 			HearthstoneWindowResizePatchInstaller.InitializeFromEnvironment(Logger);
@@ -4391,6 +4999,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		try
 		{
 			NativeLoginStatus.Observe(Logger, accountId);
+			InstallLoginLegalChallengeHook();
 		}
 		catch (Exception arg2)
 		{
@@ -4423,6 +5032,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		HearthstoneTrafficCapture.Shutdown();
 		OpponentEmoteReply.Shutdown();
 		MatchExperienceCapture.Shutdown();
+		AttackInputMethodCorrection.Shutdown();
 		if (_runtimeAccelerationTouched)
 		{
 			try
@@ -4461,6 +5071,50 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		}
 	}
 
+	private static readonly LoginLegalChallengeGate LoginLegalGate = new LoginLegalChallengeGate();
+	private static Component _loginLegalPopup;
+	private static MethodInfo _continueLogin;
+
+	private void InstallLoginLegalChallengeHook()
+	{
+		Type type = AccessTools.TypeByName("LegalChallengeUIController");
+		MethodInfo show = type == null ? null : AccessTools.Method(type, "ShowLegalChallengePopup");
+		_continueLogin = type == null ? null : AccessTools.DeclaredMethod(type, "OnUserPressedContinueButton", Type.EmptyTypes);
+		if (show == null || _continueLogin == null)
+		{
+			Logger.LogWarning("Login legal challenge unavailable. Please continue manually.");
+			return;
+		}
+		new Harmony("local.hsauto.loginlegalchallenge").Patch(show, postfix: new HarmonyMethod(typeof(UnityBridgePlugin), nameof(LoginLegalChallengeShown)));
+	}
+
+	private static void LoginLegalChallengeShown(object __instance)
+	{
+		if (__instance is Component popup && popup.GetType().FullName == "LegalChallengeUIController" && !string.IsNullOrWhiteSpace(NativeLoginStatus.SessionAccountId))
+		{
+			_loginLegalPopup = popup;
+			LoginLegalGate.Observe(popup.GetInstanceID());
+		}
+	}
+
+	private BridgeResponse ContinueLoginLegalChallenge(BridgeRequest request)
+	{
+		int id = GetInt(request.ArgumentsJson, "expectedPopupId", 0);
+		Component popup = _loginLegalPopup;
+		bool ready = popup != null && popup.GetInstanceID() == id && popup.gameObject.activeInHierarchy
+			&& !NativeLoginStatus.GameUpdateRequired && !NativeLoginStatus.DuplicateLoginDetected
+			&& ReadMember(popup, "m_shown") is true && ReadMember(popup, "m_showAnimState")?.ToString() == "FINISHED"
+			&& ReadMember(popup, "m_onUserAccept") is Delegate
+			&& ReadMember(popup, "m_customButton") is Component button && button != null
+			&& button.gameObject.activeInHierarchy && button.name == "ContinueButton";
+		if (!LoginLegalGate.TryContinue(id, GetString(request.ArgumentsJson, "expectedAccountId"), NativeLoginStatus.SessionAccountId,
+			GetInt(request.ArgumentsJson, "expectedProcessId", 0), _gameProcessId, NativeLoginStatus.State,
+			SceneMgr.Get()?.GetMode().ToString(), IsActiveGameInProgress(), ready))
+			return BridgeResponse.Success(new { continued = false, deferred = true });
+		_continueLogin.Invoke(popup, null);
+		return BridgeResponse.Success(new { continued = true, popupId = id });
+	}
+
 	private void Update()
 	{
 		if (!_running)
@@ -4477,7 +5131,10 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 			_visualPendingCall = null;
 			while (_mainThreadCalls.TryDequeue(out MainThreadCall pending))
 			{
-				pending.Complete(BridgeResponse.Failure("Waiting for native game login."));
+				if (!pending.IsExpired && string.Equals(pending.Request.Command, "continueLoginLegalChallenge", StringComparison.OrdinalIgnoreCase))
+					CompleteMainThreadCall(pending);
+				else
+					pending.Complete(BridgeResponse.Failure("Waiting for native game login."));
 			}
 			return;
 		}
@@ -4531,6 +5188,14 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 				_humanizedVisuals?.Cancel();
 				result.Fail(ex);
 			}
+		}
+	}
+
+	private void LateUpdate()
+	{
+		if (_running)
+		{
+			_humanizedVisuals?.LateTick();
 		}
 	}
 
@@ -4826,14 +5491,9 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 				version = "0.9.75",
 				matchFileSnapshots = Interlocked.Read(ref _matchFileSnapshots),
 				matchFileActions = Interlocked.Read(ref _matchFileActions),
-				nativeLoaderImports = _nativeInputActive ? NativeLoaderImports() : (int?)null,
-				nativeInputActive = _nativeInputActive,
-				nativeLoaderRejections = _nativeInputActive ? NativeLoaderRejections() : (int?)null,
-				tokenLoginPatch = false,
-				tokenLoginAccountId = string.Empty,
 				tokenCaptureState = "disabled",
 				nativeLoginState = NativeLoginStatus.State,
-				loginLegalPopupId = 0,
+				loginLegalPopupId = LoginLegalGate.PendingId,
 				gameUpdateRequired = NativeLoginStatus.GameUpdateRequired,
 				duplicateLoginDetected = NativeLoginStatus.DuplicateLoginDetected,
 				gameAccountRestrictionErrorCode = NativeLoginStatus.GameAccountRestrictionErrorCode,
@@ -4852,6 +5512,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 				emoteReply = OpponentEmoteReply.Status(),
 				userUiExecution = ProcessScopedUserUiExecution.BuildStatus(),
 				humanizedVisuals = _humanizedVisuals?.BuildStatus(),
+				attackInputCorrection = AttackInputMethodCorrection.BuildStatus(),
 				time = DateTimeOffset.Now.ToString("O")
 			});
 		}
@@ -4888,6 +5549,11 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 			error = "timestamp";
 			return false;
 		}
+		if (string.IsNullOrWhiteSpace(authentication.Nonce))
+		{
+			error = "nonce";
+			return false;
+		}
 		if (authentication.Nonce.Length > 128 || !_acceptedRequestNonces.TryAdd(authentication.Nonce, authentication.TimestampUnixMilliseconds))
 		{
 			error = "replay";
@@ -4909,11 +5575,6 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 
 	private BridgeResponse HandleOnMainThread(BridgeRequest request)
 	{
-		if (!_nativeInputActive && request.Command is "constructedOptionAction" or "sellBattlegroundsMinion" or "battlegroundsOptionAction" or "constructedTargetedAction" or "selectMulliganCard" or "selectMulliganHero" or "confirmMulliganHero" or "buyBattlegroundsMinion" or "playBattlegroundsCardWithTarget" or "passBattlegroundsCard")
-		{
-			ActivateNativeInputLoader();
-			_nativeInputActive = true;
-		}
 		OpponentEmoteReply.AuthorizedActivity();
 		if (string.Equals(request.Command, "trafficCaptureConfigure", StringComparison.OrdinalIgnoreCase))
 		{
@@ -4924,6 +5585,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 			bool flag4 = GetBool(request.ArgumentsJson, "humanizedVisualsEnabled", _humanizedVisuals?.Enabled ?? false);
 			bool flag5 = GetBool(request.ArgumentsJson, "userUiExecutionEnabled", ProcessScopedUserUiExecution.Enabled);
 			ProcessScopedUserUiExecution.Configure(enabled: false);
+			AttackInputMethodCorrection.Configure(GetBool(request.ArgumentsJson, "attackInputCorrectionAutomationActive", AttackInputMethodCorrection.AutomationActive));
 			OpponentEmoteReply.Configure(GetBool(request.ArgumentsJson, "attackInputCorrectionAutomationActive", defaultValue: false) && GetBool(request.ArgumentsJson, "opponentEmoteReplyEnabled", defaultValue: true), GetString(request.ArgumentsJson, "opponentEmoteReplyType") ?? "THANKS", GetFloat(request.ArgumentsJson, "opponentEmoteReplyMinSeconds", 1.1f), GetFloat(request.ArgumentsJson, "opponentEmoteReplyMaxSeconds", 2.6f));
 			_humanizedVisuals?.Configure(flag4, GetBool(request.ArgumentsJson, "attackInputCorrectionAutomationActive", defaultValue: false));
 			ProcessScopedUserUiExecution.Configure(!flag4 & flag5);
@@ -5059,6 +5721,11 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 			return RefreshNewcomerQuests();
 		case "accountdetails":
 			return BridgeResponse.Success(BuildAccountDetails(request));
+		case "expansioncollection":
+			return ReadExpansionCollection(request);
+		case "openconfirmedpack":
+		case "openablepacks":
+			return HandleManualPacks(request);
 		case "queststatus":
 			return BridgeResponse.Success(BuildQuestStatus(includeTasks: true));
 		case "questavailability":
@@ -5066,7 +5733,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		case "rerollquest":
 			return RerollQuest(request);
 		case "mainmenustate":
-			return BridgeResponse.Success(ReadMainMenuReadiness());
+			return BridgeResponse.Success(ReadMainMenuReadiness(GetBool(request.ArgumentsJson, "finalReview", defaultValue: false)));
 		case "dismissstartuppopup":
 			return DismissStartupPopup(request);
 		case "claimrewardtrackrewards":
@@ -5079,6 +5746,10 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 			return ClaimDarkmoonRewards(request);
 		case "claimeventrewards":
 			return ClaimEventRewards(request);
+		case "continuejourney":
+			return ContinueJourney(request);
+		case "continueloginlegalchallenge":
+			return ContinueLoginLegalChallenge(request);
 		case "anniversaryrewardcleanup":
 			return AnniversaryRewardCleanup(request);
 		case "dismissnewcomertutorial":
@@ -6988,6 +7659,10 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 			return BridgeResponse.Failure("Gold balance is unavailable: " + reason);
 		}
 		int num5 = num4 * 150;
+		if (num5 > GetInt(request.ArgumentsJson, "maximumGold", int.MaxValue))
+		{
+			return BridgeResponse.Failure("Arena ticket cost exceeds the reserved gold budget.");
+		}
 		if (gold < num5)
 		{
 			return BridgeResponse.Failure($"Not enough gold for Arena tickets: need {num5}, have {gold}.");
@@ -7119,8 +7794,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 			{
 				if (item4 != null)
 				{
-					int[] premiumCounts = ((ReadMember(item4, "m_count") is IEnumerable source) ? (from object value in source
-						select ReadIntValue(value, 0)).ToArray() : Array.Empty<int>());
+					int[] premiumCounts = ReadArenaPremiumCounts(item4);
 					string cardId = ReadFirstText(item4, "get_CardID", "CardID", "m_cardId");
 					object instance2 = InvokeNoArg(item4, "GetEntityDef");
 					int index = ReadIntValue(ReadMember(item4, "Index"), -1);
@@ -7721,6 +8395,27 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		}
 	}
 
+	private static int[] ReadArenaPremiumCounts(object slot)
+	{
+		CollectionDeckSlot? deckSlot = slot as CollectionDeckSlot;
+		if (deckSlot == null)
+		{
+			return Array.Empty<int>();
+		}
+		Type[] types = new Type[1] { typeof(TAG_PREMIUM) };
+		MethodInfo? methodInfo = typeof(CollectionDeckSlot).GetMethod("GetCountAllVariants", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, types, null) ?? typeof(CollectionDeckSlot).GetMethod("GetCount", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, types, null);
+		if (methodInfo == null || methodInfo.ReturnType != typeof(int))
+		{
+			return Array.Empty<int>();
+		}
+		int[] counts = new int[4];
+		for (int i = 0; i < counts.Length; i++)
+		{
+			counts[i] = (int)methodInfo.Invoke(deckSlot, new object[1] { (TAG_PREMIUM)i });
+		}
+		return counts;
+	}
+
 	private static BridgeResponse ArenaRedraftRemove(BridgeRequest request)
 	{
 		string cardId = GetString(request.ArgumentsJson, "cardId");
@@ -7754,8 +8449,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		{
 			return BridgeResponse.Failure("Arena redraft card " + cardId + " is not in the deck.");
 		}
-		int[] array = ((ReadMember(obj4, "m_count") is IEnumerable source) ? (from object value2 in source
-			select ReadIntValue(value2, 0)).ToArray() : Array.Empty<int>());
+		int[] array = ReadArenaPremiumCounts(obj4);
 		int num3 = ((num >= 0) ? num : Array.FindIndex(array, (int count) => count > 0));
 		if (num3 < 0 || num3 >= array.Length || array[num3] <= 0)
 		{
@@ -12760,15 +13454,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		setRotationTransitionResult.BoxState = ReadBoxState(gameObject);
 		if (string.Equals(setRotationTransitionResult.BoxState, "SET_ROTATION", StringComparison.OrdinalIgnoreCase))
 		{
-			GameObject gameObject2 = GameObject.Find("/TheBox(Clone)/RootObject/TheBox_Outer/TheBox_CoverRight_mesh/TheBox_CenterDisk/TheBox_CenterDisk_SetRotation(Clone)/SetRotationButton");
-			string text = ((gameObject2 == null) ? null : (TryInvokePegUiPressRelease(gameObject2) ?? TryInvokePegUiClick(gameObject2) ?? TryInvokeCommonClickMethod(gameObject2)));
-			setRotationTransitionResult.Visible = true;
-			setRotationTransitionResult.Dismissed = text != null;
-			setRotationTransitionResult.Stage = "EnterSetRotationTutorial";
-			setRotationTransitionResult.Target = Describe(gameObject2 ?? gameObject, includeComponents: false);
-			setRotationTransitionResult.Method = text ?? "";
-			setRotationTransitionResult.Error = ((text == null) ? "The set-rotation tutorial entry button was not available." : "");
-			return setRotationTransitionResult;
+			return TryEnterRotationTutorial(setRotationTransitionResult, gameObject);
 		}
 		GameObject gameObject3 = GameObject.Find("/Tournament(Clone)/DeckPickerTray(Clone)");
 		if (gameObject3 == null || !gameObject3.activeInHierarchy)
@@ -12813,11 +13499,81 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		return setRotationTransitionResult;
 	}
 
+	private SetRotationTransitionResult TryEnterRotationTutorial(SetRotationTransitionResult result, GameObject root)
+	{
+		result.Pending = true;
+		result.Visible = true;
+		result.Stage = "EnterSetRotationTutorial";
+		SceneMgr scene = SceneMgr.Get();
+		Box box = Box.Get();
+		BoxMenuButton button = box == null ? null : ReadMember(box, "m_setRotationButton") as BoxMenuButton;
+		PopupDisplayManager popupDisplay = PopupDisplayManager.Get();
+		DialogManager dialogManager = DialogManager.Get();
+		if (scene != null && (int)scene.GetMode() == 3 && scene.IsSceneLoaded() && !scene.IsTransitionNowOrPending() && !GameUtils.IsAnyTransitionActive() && box != null && box.gameObject == root && (int)box.GetState() == 11 && button != null && button.isActiveAndEnabled && ((PegUIElement)button).IsEnabled() && ((PegUIElement)button).IsEnabled((UIEventType)2) && button.transform.IsChildOf(root.transform) && IsNetworkLoggedIn() && popupDisplay != null && dialogManager != null && !dialogManager.ShowingDialog())
+		{
+			object loadingDialog = ReadMember(dialogManager, "m_loadingDialog");
+			if ((!(loadingDialog is bool loading) || !loading) && FindReturningWelcomeBanner() == null)
+			{
+				result.Target = Describe(button.gameObject, includeComponents: false);
+				if (!popupDisplay.IsShowing)
+				{
+					((PegUIElement)button).TriggerPress();
+					((PegUIElement)button).TriggerRelease();
+					result.Method = "BoxMenuButton.TriggerPress+TriggerRelease()";
+					goto Done;
+				}
+				object onlyShowing = typeof(PopupDisplayManager).GetField("s_isShowing", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(null);
+				if (onlyShowing is bool showing && showing && UserAttentionManager.IsBlockedBy((UserAttentionBlocker)2) && UserAttentionManager.CanShowAttentionGrabber((UserAttentionBlocker)2, "SetRotation") && WelcomeQuests.Get() == null)
+				{
+					NarrativeManager narrative = NarrativeManager.Get();
+					if (narrative == null || !narrative.IsShowingBlockingDialog())
+					{
+						BannerManager banner = BannerManager.Get();
+						if (banner != null && !banner.IsShowing)
+						{
+							RewardXpNotificationManager xp = RewardXpNotificationManager.Get();
+							if (xp != null && !xp.IsShowingXpGains && !InitialDownloadDialog.IsVisible && FindStartupBlockingPopup() == null)
+							{
+								if ((object)_blockedRotationButton != (object)button)
+								{
+									_blockedRotationButton = button;
+									_blockedRotationSince = Time.realtimeSinceStartup;
+									return result;
+								}
+								if (Time.realtimeSinceStartup - _blockedRotationSince < 6f)
+								{
+									return result;
+								}
+								box.OnSetRotationButtonPressed(new UIEvent((UIEventType)2, (PegUIElement)button));
+								result.Method = "Box.OnSetRotationButtonPressed";
+								goto Done;
+							}
+						}
+					}
+				}
+				_blockedRotationButton = null;
+				return result;
+			}
+		}
+		_blockedRotationButton = null;
+		return result;
+	Done:
+		_blockedRotationButton = null;
+		result.Dismissed = (int)scene.GetMode() == 7 || scene.IsTransitionNowOrPending() || (int)box.GetState() == 12;
+		result.Pending = !result.Dismissed;
+		return result;
+	}
+
 	private BridgeResponse ReturnNewcomerToMainMenu()
 	{
 		if (IsActiveGameInProgress())
 		{
 			return BridgeResponse.Failure("Cannot leave the constructed lobby during active gameplay.");
+		}
+		CardListPopup cardNotice = CurrentCardNotice();
+		if (cardNotice != null)
+		{
+			return AcknowledgeCardNotice(cardNotice.GetInstanceID());
 		}
 		SetRotationTransitionResult setRotationTransitionResult = TryHandleSetRotationTransitionCore();
 		if (setRotationTransitionResult.Failed)
@@ -13665,6 +14421,16 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 
 	private BridgeResponse DismissNavigationPopup(BridgeRequest request)
 	{
+		CardListPopup cardNotice = CurrentCardNotice();
+		if (cardNotice != null)
+		{
+			return AcknowledgeCardNotice(cardNotice.GetInstanceID());
+		}
+		RewardPopupDismissResult notice = DismissSetRotationNewPlayerNotice(FindSetRotationNewPlayerNotice());
+		if (notice.Visible)
+		{
+			return BridgeResponse.Success(ToRewardPopupDismissPayload(notice));
+		}
 		Component component = FindVisibleRewardScrollComponent();
 		if (component != null)
 		{
@@ -13700,27 +14466,6 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		if (rewardPopupDismissResult2.Visible)
 		{
 			return BridgeResponse.Success(ToRewardPopupDismissPayload(rewardPopupDismissResult2));
-		}
-		GameObject cardListPopup = EnumerateObjects().FirstOrDefault((GameObject gameObject17) => gameObject17.activeInHierarchy && string.Equals(gameObject17.name, "CardListPopup(Clone)", StringComparison.OrdinalIgnoreCase) && (from item in gameObject17.GetComponents<Component>()
-			where item != null
-			select item).Any((Component item) => ComponentTypeMatches(item, "CardListPopup")));
-		if (cardListPopup != null)
-		{
-			GameObject gameObject = (from item in cardListPopup.GetComponentsInChildren<Transform>(includeInactive: true)
-				where item != null && item.gameObject != null
-				select item.gameObject).FirstOrDefault((GameObject gameObject17) => gameObject17.activeInHierarchy && string.Equals(gameObject17.name, "OkayButton", StringComparison.OrdinalIgnoreCase) && string.Equals(GetPath(gameObject17), GetPath(cardListPopup) + "/OkayButton", StringComparison.OrdinalIgnoreCase) && (from item in gameObject17.GetComponents<Component>()
-				where item != null
-				select item).Any((Component item) => ComponentTypeMatches(item, "UIBButton")));
-			string text = ((gameObject == null) ? null : (TryInvokePegUiClick(gameObject) ?? TryInvokePegUiPressRelease(gameObject)));
-			return BridgeResponse.Success(new
-			{
-				visible = true,
-				dismissed = (text != null),
-				kind = "CardListPopup",
-				target = Describe(gameObject ?? cardListPopup, includeComponents: false),
-				method = (text ?? ""),
-				error = ((text == null) ? "The verified CardListPopup OkayButton was not available." : "")
-			});
 		}
 		GameObject gameObject2 = EnumerateObjects().FirstOrDefault((GameObject gameObject17) => gameObject17.activeInHierarchy && string.Equals(gameObject17.name, "AlertPopup(Clone)", StringComparison.OrdinalIgnoreCase) && (from item in gameObject17.GetComponents<Component>()
 			where item != null
@@ -14150,10 +14895,12 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		switch ((command ?? "").Trim().ToLowerInvariant())
 		{
 		case "cancelmatchmaking":
+		case "continuejourney":
 		case "droponhovertarget":
 		case "arenastartredraft":
 		case "claimachievements":
 		case "claimeventrewards":
+		case "openconfirmedpack":
 		case "claimdarkmoonrewards":
 		case "confirmtrinketchoice":
 		case "arenapurchasetickets":
@@ -14273,6 +15020,12 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 	private static object GetRewardTrackManager()
 	{
 		return InvokeStaticNoArg("Hearthstone.Progression.RewardTrackManager", "Get");
+	}
+
+	private static bool IsAnyTransitionActive()
+	{
+		object obj = InvokeStaticNoArg("GameUtils", "IsAnyTransitionActive");
+		return obj is bool flag && flag;
 	}
 
 	private static bool IsNetworkLoggedIn()
@@ -15561,7 +16314,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 			}
 			if (array7.Length != 0)
 			{
-				ScheduleFriendlyChoiceCleanup(flag, array7, array8);
+				ScheduleCleanup();
 			}
 			return BridgeResponse.Success(new
 			{
@@ -15584,7 +16337,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		{
 			if (array7.Length != 0)
 			{
-				ScheduleFriendlyChoiceCleanup(flag, array7, array8);
+				ScheduleCleanup();
 			}
 			return BridgeResponse.Success(new
 			{
@@ -15600,7 +16353,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		{
 			if (array7.Length != 0)
 			{
-				ScheduleFriendlyChoiceCleanup(flag, array7, array8);
+				ScheduleCleanup();
 			}
 			return BridgeResponse.Success(new
 			{
@@ -15616,7 +16369,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		{
 			if (array7.Length != 0)
 			{
-				ScheduleFriendlyChoiceCleanup(flag, array7, array8);
+				ScheduleCleanup();
 			}
 			return BridgeResponse.Success(new
 			{
@@ -15637,7 +16390,7 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 		{
 			if (array7.Length != 0)
 			{
-				ScheduleFriendlyChoiceCleanup(flag, array7, array8);
+				ScheduleCleanup();
 			}
 			return BridgeResponse.Success(new
 			{
@@ -15659,6 +16412,19 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 			accepted = false,
 			method = (text ?? "SendMessage click sequence")
 		});
+		void ScheduleCleanup()
+		{
+			if (array7.Length == 0)
+			{
+				return;
+			}
+			if (obj is ChoiceCardMgr.ChoiceState shopChoice && shopChoice.m_isShopChoice && manager is ChoiceCardMgr choiceCardMgr && gameState is GameState gameState2 && gameState2.GetGameEntity() is TB_BaconShop)
+			{
+				StartCoroutine(ConcealTimewarpRemainders(gameState2, choiceCardMgr, shopChoice, anon.EntityId));
+				return;
+			}
+			ScheduleFriendlyChoiceCleanup(flag, array7, array8);
+		}
 	}
 
 	private BridgeResponse ReadDarkGiftChoiceStatus()
@@ -17103,11 +17869,19 @@ public sealed class UnityBridgePlugin : BaseUnityPlugin
 
 	private static void SendOptionWithProcessUserUi(object gameState, int sourceEntityId, int targetEntityId, bool holdSource, string action, bool trackAttackCandidate = false)
 	{
-		_ = trackAttackCandidate;
 		ProcessScopedUserUiExecution.BeginAction(sourceEntityId, targetEntityId, holdSource, action);
 		try
 		{
-			InvokeNoArg(gameState, "SendOption");
+			long token = (trackAttackCandidate ? AttackInputMethodCorrection.RegisterPendingConstructedOption(sourceEntityId, targetEntityId, holdSource) : 0L);
+			try
+			{
+				InvokeNoArg(gameState, "SendOption");
+			}
+			catch
+			{
+				AttackInputMethodCorrection.CancelPendingConstructedOption(token);
+				throw;
+			}
 		}
 		finally
 		{

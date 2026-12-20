@@ -34,6 +34,8 @@ public static class AccountRuntimeSettings
 			NeteaseBoxLowWinRateConcedeThresholdPercent = accountSettings.NeteaseBoxLowWinRateConcedeThresholdPercent,
 			AutoClaimRewardTrack = accountSettings.AutoClaimRewardTrack,
 			AutoClaimAchievements = accountSettings.AutoClaimAchievements,
+			KeepFriendlyChallengeQuest = accountSettings.KeepFriendlyChallengeQuest,
+			TrackExpansionCollection = accountSettings.TrackExpansionCollection,
 			NewcomerTutorialEnabled = accountSettings.NewcomerTutorialEnabled,
 			AutoNavigateToConstructed = accountSettings.AutoNavigateToConstructed,
 			AutoNavigateToArena = accountSettings.AutoNavigateToArena,

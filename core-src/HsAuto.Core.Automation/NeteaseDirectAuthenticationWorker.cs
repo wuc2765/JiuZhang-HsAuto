@@ -471,14 +471,7 @@ public static class NeteaseDirectAuthenticationWorker
 				}
 				async Task CaptureBoundBoxAsync(Identity identity2)
 				{
-					Identity donor = null;
-					await bootstrapper.CaptureAndSaveAsync(identity2.Pid, token, null, (NeteaseDirectRequestProfile profile) => ValidateBeforeSaveAsync(identity2, donor ?? throw new InvalidOperationException("炉石绑定尚未确认"), profile, token), async () =>
-					{
-						Volatile.Write(ref _progress, "采集器已连接，正在确认本次炉石绑定；首份请求同步收集中");
-						donor = await VerifyBindingAsync(identity2, clients, token, includeNewClients: true).ConfigureAwait(continueOnCapturedContext: false);
-						Volatile.Write(ref _readyClientProcessId, donor.Pid);
-						Volatile.Write(ref _progress, "炉石绑定已确认，正在校验采集请求");
-					}).ConfigureAwait(continueOnCapturedContext: false);
+					await bootstrapper.CaptureAndSaveAsync(identity2.Pid, token, null, (NeteaseDirectRequestProfile profile) => ValidateOnlineAsync(profile, token), null).ConfigureAwait(continueOnCapturedContext: false);
 				}
 			}
 			catch (Exception ex2)
@@ -493,7 +486,7 @@ public static class NeteaseDirectAuthenticationWorker
 				}
 				else
 				{
-					message = ((ex2 is InvalidOperationException) ? ex2.Message : $"鉴权采集暂未完成（{ex2.GetType().Name}/{ex2.HResult:X8}），将自动重试");
+					message = ((ex2 is InvalidOperationException || ex2 is NeteaseDirectAuthenticationException) ? ex2.Message : $"鉴权采集暂未完成（{ex2.GetType().Name}/{ex2.HResult:X8}），将自动重试");
 				}
 				return new Reply(Success: false, message);
 			}

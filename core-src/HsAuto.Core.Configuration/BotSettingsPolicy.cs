@@ -80,7 +80,7 @@ public static class BotSettingsPolicy
 			ArenaAi2LowWinRateConcedeThresholdPercent = Math.Clamp(settings.ArenaAi2LowWinRateConcedeThresholdPercent, 1, 100),
 			EnableRunSchedule = true,
 			AutoStartWithinSchedule = false,
-			EnableWatchdog = false,
+			EnableWatchdog = true,
 			WatchdogHeartbeatTimeoutSeconds = botSettings.WatchdogHeartbeatTimeoutSeconds,
 			WatchdogRepeatedLoopLimit = botSettings.WatchdogRepeatedLoopLimit
 		};

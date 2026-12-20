@@ -12,7 +12,9 @@ namespace HsAuto.Core.Automation;
 
 public static class NeteaseBoxTargetBinding
 {
-	private static readonly TimeSpan TargetOverlayTimeout = TimeSpan.FromSeconds(55.0);
+	private static readonly TimeSpan TargetOverlayTimeout = TimeSpan.FromMinutes(3.0);
+
+	private static readonly TimeSpan ConfirmedHelperTargetTimeout = TimeSpan.FromMinutes(3.0);
 
 	private static readonly string[] OverlayModuleNames = new string[2] { "heart_overlay_x64.dll", "heart_overlay.dll" };
 
@@ -144,6 +146,52 @@ public static class NeteaseBoxTargetBinding
 			await Task.Delay(1000, cancellationToken);
 		}
 		throw new TimeoutException($"{strategyLabel}在 {timeout.TotalSeconds:0} 秒内未绑定当前账号炉石 PID={targetProcessId}。" + "为避免读取其他账号的盒子推荐，已停止该账号的盒子策略。");
+	}
+
+	public static async Task WaitForConfirmedHelperTargetAsync(string installationDirectory, int targetProcessId, CancellationToken cancellationToken)
+	{
+		string expectedExecutable = Path.GetFullPath(Path.Combine(installationDirectory, "HSAng.exe"));
+		DateTimeOffset deadline = DateTimeOffset.UtcNow + ConfirmedHelperTargetTimeout;
+		while (DateTimeOffset.UtcNow < deadline)
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+			Process[] processesByName = Process.GetProcessesByName("HSAng");
+			try
+			{
+				Process[] array = processesByName.Where((Process p) => !SafeHasExited(p)).ToArray();
+				if (array.Length > 1)
+				{
+					throw new InvalidOperationException("检测到多个盒子进程，已取消传说补丁后的匹配。");
+				}
+				if (array.Length == 1)
+				{
+					Process process = array[0];
+					if (!string.Equals(process.MainModule?.FileName, expectedExecutable, StringComparison.OrdinalIgnoreCase))
+					{
+						throw new InvalidOperationException("运行中的盒子目录与补丁目录不一致，已取消匹配。");
+					}
+					int? num = TryReadRecentHelperTarget(Path.Combine(installationDirectory, "heart_helper.log"), process.StartTime.AddSeconds(-1.0));
+					if (num.HasValue && num != targetProcessId)
+					{
+						throw new InvalidOperationException($"盒子实际绑定 PID={num}，与本账号 PID={targetProcessId} 不一致。");
+					}
+					if (num == targetProcessId && IsTargetOverlayLoaded(targetProcessId))
+					{
+						return;
+					}
+				}
+			}
+			finally
+			{
+				Process[] array2 = processesByName;
+				for (int num2 = 0; num2 < array2.Length; num2++)
+				{
+					array2[num2].Dispose();
+				}
+			}
+			await Task.Delay(1000, cancellationToken);
+		}
+		throw new TimeoutException("传说补丁安装后未能确认盒子重新绑定本账号，已停止匹配，请检查盒子后重试。");
 	}
 
 	private static IReadOnlyList<NeteaseBoxHearthstoneProcess> SnapshotLiveClients()

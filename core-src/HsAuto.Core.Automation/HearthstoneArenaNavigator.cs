@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -39,6 +40,8 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 	private readonly bool _spendAllGoldOnTickets;
 
 	private readonly ArenaEntryOptionsPolicy _entryOptions;
+
+	private readonly ArenaTicketBudget? _ticketBudget;
 
 	private bool _entryOptionsStopped;
 
@@ -164,13 +167,23 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 
 	public string CurrentRunId { get; private set; } = "";
 
-	private string RecommendationLabel => "盒子";
+	private string RecommendationLabel
+	{
+		get
+		{
+			if (!(_arenaRecommendationSource is NeteaseDirectArenaDraftSource))
+			{
+				return "盒子";
+			}
+			return "直连";
+		}
+	}
 
 	private object ArenaPlayArguments => new
 	{
 		dryRun = false,
 		stopAfterUndergroundUnlocked = _stopAfterUndergroundUnlocked,
-		spendAllGold = _spendAllGoldOnTickets
+		spendAllGold = (_spendAllGoldOnTickets && (_ticketBudget == null || _ticketBudget.Remaining >= 150))
 	};
 
 	public string? BlockingStatus => Volatile.Read(in _blockingStatus);
@@ -197,7 +210,7 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 
 	public event Action<string>? RunLimitReached;
 
-	public HearthstoneArenaNavigator(UnityBridgeClient client, ArenaVariant variant, int? processId = null, TimeSpan? matchmakingTimeout = null, bool enableStartScreenDismissal = true, INeteaseBoxArenaRecommendationSource? arenaRecommendationSource = null, INeteaseBoxArenaScoreSource? arenaScoreSource = null, bool allowTicketPurchasesWithGold = true, Func<bool>? humanizedAutomationEnabled = null, bool resumePendingUnderground = false, bool stopAfterUndergroundUnlocked = false, bool spendAllGoldOnTickets = false, IFirestoneArenaClassStatsSource? firestoneClassStatsSource = null)
+	public HearthstoneArenaNavigator(UnityBridgeClient client, ArenaVariant variant, int? processId = null, TimeSpan? matchmakingTimeout = null, bool enableStartScreenDismissal = true, INeteaseBoxArenaRecommendationSource? arenaRecommendationSource = null, INeteaseBoxArenaScoreSource? arenaScoreSource = null, bool allowTicketPurchasesWithGold = true, Func<bool>? humanizedAutomationEnabled = null, bool resumePendingUnderground = false, bool stopAfterUndergroundUnlocked = false, bool spendAllGoldOnTickets = false, IFirestoneArenaClassStatsSource? firestoneClassStatsSource = null, ArenaTicketBudget? ticketBudget = null)
 	{
 		_client = client;
 		_mainMenuStartup = new MainMenuStartupCoordinator(client);
@@ -213,7 +226,8 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 		_allowTicketPurchasesWithGold = allowTicketPurchasesWithGold;
 		_stopAfterUndergroundUnlocked = stopAfterUndergroundUnlocked;
 		_spendAllGoldOnTickets = spendAllGoldOnTickets;
-		_entryOptions = new ArenaEntryOptionsPolicy(stopAfterUndergroundUnlocked, spendAllGoldOnTickets);
+		_ticketBudget = (spendAllGoldOnTickets ? ticketBudget : null);
+		_entryOptions = new ArenaEntryOptionsPolicy(stopAfterUndergroundUnlocked, spendAllGoldOnTickets, _ticketBudget);
 		_humanizedAutomationEnabled = humanizedAutomationEnabled;
 		_humanizedInteractionPacer = ((humanizedAutomationEnabled == null) ? null : new HumanizedInteractionPacer());
 		_arenaRecommendationSource = arenaRecommendationSource ?? new NeteaseBoxArenaRecommendationSource();
@@ -326,7 +340,7 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 				}
 			}
 			ArenaEntryOptionAction arenaEntryOptionAction = _entryOptions.Evaluate(state, DateTimeOffset.UtcNow);
-			bool flag = _spendAllGoldOnTickets && state.SceneReady && state.ArenaLandingVisible && state.GoldAvailable && state.Gold < state.TicketGoldCost;
+			bool flag = _spendAllGoldOnTickets && state.SceneReady && state.ArenaLandingVisible && state.GoldAvailable && (state.Gold < state.TicketGoldCost || (_ticketBudget != null && !_ticketBudget.CanPurchase(state.TicketGoldCost)));
 			if (flag)
 			{
 				bool flag2 = ((arenaEntryOptionAction == ArenaEntryOptionAction.Continue || arenaEntryOptionAction == ArenaEntryOptionAction.Stop) ? true : false);
@@ -360,7 +374,8 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 				await TryCommandAsync("arenaPurchaseTickets", new
 				{
 					quantity = 1,
-					spendAllGold = true
+					spendAllGold = true,
+					maximumGold = state.TicketGoldCost
 				}, cancellationToken);
 				SetBlockingStatus($"将金币购买门票：已请求购买1张（{state.TicketGoldCost}金币），等待扣款和到账确认");
 				return true;
@@ -485,6 +500,10 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 					_suppressDraftMutationUntil = DateTimeOffset.UtcNow.AddSeconds(3.0);
 					SetBlockingStatus("返回竞技场主界面，先用金币购买门票");
 					return result2;
+				}
+				if (_arenaRecommendationSource is NeteaseDirectArenaDraftSource neteaseDirectArenaDraftSource)
+				{
+					await neteaseDirectArenaDraftSource.UpdateDraftStateAsync(draftState, cancellationToken);
 				}
 				if (state.HasActiveRun)
 				{
@@ -764,9 +783,14 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 						return false;
 					}
 					await DelayHumanizedInteractionAsync(HumanizedActionCategory.AccountMutation, cancellationToken);
+					if (_ticketBudget != null)
+					{
+						_entryOptions.MarkPurchaseSubmitted(state, DateTimeOffset.UtcNow);
+					}
 					if (!(await TryCommandAsync("arenaPurchaseTickets", new
 					{
-						quantity = 1
+						quantity = 1,
+						maximumGold = state.TicketGoldCost
 					}, cancellationToken)))
 					{
 						SetBlockingStatus("购买竞技场门票请求未完成");
@@ -779,6 +803,7 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 				}
 				_purchasePendingUntil = DateTimeOffset.MinValue;
 				_purchasePendingTicketBalance = -1;
+				long preparationStarted = Stopwatch.GetTimestamp();
 				if (state.HasActiveRun)
 				{
 					if (settings.AutoClaimRewardTrack)
@@ -804,8 +829,13 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 							return true;
 						}
 					}
+					if (!(await new JourneyProgressionCoordinator(_client).CheckBeforeMatchAsync(settings.AutoContinueJourney, LogMessage, cancellationToken)))
+					{
+						SetBlockingStatus("等待竞技场匹配界面稳定");
+						return true;
+					}
 				}
-				await DelayHumanizedInteractionAsync((state.HasActiveRun && _matchmakingMonitor.MatchStartRequestSequence > 0) ? HumanizedActionCategory.PostGameQueue : HumanizedActionCategory.MatchStart, cancellationToken);
+				await DelayHumanizedInteractionAsync((state.HasActiveRun && _matchmakingMonitor.MatchStartRequestSequence > 0) ? HumanizedActionCategory.PostGameQueue : HumanizedActionCategory.MatchStart, cancellationToken, state.HasActiveRun ? new long?(_matchmakingMonitor.MatchStartRequestSequence) : ((long?)null), Stopwatch.GetElapsedTime(preparationStarted));
 				if (state.HasActiveRun && BeforeMatchStartCheck != null)
 				{
 					MatchStartPreflightResult matchStartPreflightResult2 = await BeforeMatchStartCheck(cancellationToken);
@@ -861,6 +891,10 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 			throw new ArenaNavigationException($"竞技场通票不足：当前 {state.TicketsOwned}/{state.TicketsRequired}；已启用“不用金币主动购买通票”，脚本已停止。");
 		}
 		long num2 = (long)num * (long)state.TicketGoldCost;
+		if (_ticketBudget != null && _ticketBudget.Remaining < num2)
+		{
+			throw new ArenaNavigationException($"竞技场通票不足，购票累计剩余额度为{_ticketBudget.Remaining}金币；请在运行设置中手动重设本账号额度后继续。");
+		}
 		if (state.GoldAvailable && state.Gold < num2)
 		{
 			throw new ArenaNavigationException($"金币不够买竞技场门票：还缺 {num} 张通票，需要 {num2} 金币，当前只有 {state.Gold} 金币。");
@@ -870,6 +904,11 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 
 	private async Task<bool> TryHandleDraftAsync(ArenaDraftNavigationState state, CancellationToken cancellationToken)
 	{
+		if (_arenaRecommendationSource is NeteaseDirectArenaDraftSource && !state.ArenaState.Equals("EDITING_DECK", StringComparison.OrdinalIgnoreCase) && state.ChoiceSetId != 0 && state.ChoiceSetId == _lastDirectDraftChoiceSetId && state.DeckId == _lastDirectDraftDeckId)
+		{
+			SetBlockingStatus("已提交本组选牌，等待服务器下发下一组选项");
+			return false;
+		}
 		DateTimeOffset utcNow = DateTimeOffset.UtcNow;
 		if (utcNow >= _nextDraftDiagnosticAt)
 		{
@@ -1026,7 +1065,7 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 				}
 			}
 			await DelayHumanizedInteractionAsync(HumanizedActionCategory.Choice, cancellationToken);
-			if (!(await TryCommandAsync("arenaDraftPick", (object)firestoneHero != null ? ((object)new
+			if (!(await TryCommandAsync("arenaDraftPick", (_arenaRecommendationSource is NeteaseDirectArenaDraftSource || (object)firestoneHero != null) ? ((object)new
 			{
 				index = selected.Index,
 				expectedChoiceSetId = state.ChoiceSetId,
@@ -1040,6 +1079,12 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 				return false;
 			}
 			_suppressDraftMutationUntil = DateTimeOffset.UtcNow.AddSeconds(1.2);
+			if (_arenaRecommendationSource is NeteaseDirectArenaDraftSource neteaseDirectArenaDraftSource)
+			{
+				neteaseDirectArenaDraftSource.NotifyChoiceSelected(selected);
+				_lastDirectDraftChoiceSetId = state.ChoiceSetId;
+				_lastDirectDraftDeckId = state.DeckId;
+			}
 			bool flag6 = selectedByScore && choiceCardIds.All((string text) => text.StartsWith("HERO_", StringComparison.OrdinalIgnoreCase));
 			HearthstoneArenaNavigator hearthstoneArenaNavigator = this;
 			string blockingStatus;
@@ -1112,15 +1157,19 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 		return false;
 	}
 
-	private async Task DelayHumanizedInteractionAsync(HumanizedActionCategory category, CancellationToken cancellationToken)
+	private async Task DelayHumanizedInteractionAsync(HumanizedActionCategory category, CancellationToken cancellationToken, long? matchRequestSequence = null, TimeSpan preparationTime = default(TimeSpan))
 	{
-		if (_humanizedInteractionPacer != null)
+		if (_humanizedInteractionPacer == null)
 		{
-			Func<bool>? humanizedAutomationEnabled = _humanizedAutomationEnabled;
-			if (humanizedAutomationEnabled != null && humanizedAutomationEnabled())
+			return;
+		}
+		Func<bool>? humanizedAutomationEnabled = _humanizedAutomationEnabled;
+		if (humanizedAutomationEnabled != null && humanizedAutomationEnabled())
+		{
+			int num = await _humanizedInteractionPacer.DelayAsync(category, enabled: true, cancellationToken, matchRequestSequence, preparationTime);
+			if (num != 0)
 			{
-				int value = await _humanizedInteractionPacer.DelayAsync(category, enabled: true, cancellationToken);
-				LogMessage($"全模式仿真人在竞技场 {category} 操作前动态等待 {value} 毫秒");
+				LogMessage($"全模式仿真人在竞技场 {category} 操作前动态等待 {num} 毫秒");
 			}
 		}
 	}
@@ -1163,7 +1212,15 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 		}
 		using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		CancellationTokenSource cancellationTokenSource = timeout;
-		TimeSpan delay = expectDiscard ? TimeSpan.FromSeconds(5.0) : TimeSpan.FromMilliseconds(900.0);
+		TimeSpan delay;
+		if (_arenaRecommendationSource is NeteaseDirectArenaDraftSource)
+		{
+			delay = TimeSpan.FromSeconds(10.0);
+		}
+		else
+		{
+			delay = (expectDiscard ? TimeSpan.FromSeconds(5.0) : TimeSpan.FromMilliseconds(900.0));
+		}
 		cancellationTokenSource.CancelAfter(delay);
 		try
 		{
@@ -1177,6 +1234,18 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 
 	private async Task<RecommendationReadResult> TryReadRecommendationWithRecoveryAsync(IReadOnlyCollection<string> currentCardIds, bool expectDiscard, CancellationToken cancellationToken)
 	{
+		if (_arenaRecommendationSource is NeteaseDirectArenaDraftSource)
+		{
+			try
+			{
+				return new RecommendationReadResult(await TryReadRecommendationAsync(currentCardIds, expectDiscard, cancellationToken), !expectDiscard, Restarted: false);
+			}
+			catch (Exception ex) when (!(ex is OperationCanceledException) && !MemoryFailure.Is(ex))
+			{
+				LogMessage("更强AI2.0 选牌直连暂不可用：" + ex.Message);
+				return new RecommendationReadResult(null, !expectDiscard, Restarted: false);
+			}
+		}
 		NeteaseBoxArenaRecommendation neteaseBoxArenaRecommendation = await TryReadRecommendationAsync(currentCardIds, expectDiscard, cancellationToken);
 		if (neteaseBoxArenaRecommendation != null)
 		{
@@ -1241,7 +1310,7 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 			catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
 			{
 			}
-			catch (Exception ex2) when (!(ex2 is OperationCanceledException))
+			catch (Exception ex2) when (!(ex2 is OperationCanceledException) && !MemoryFailure.Is(ex2))
 			{
 				LogMessage($"竞技场盒子确认重扫失败（第 {attempt + 1}/{maxAttempts} 次）：{ex2.Message}");
 			}
@@ -1286,7 +1355,7 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 			_firestoneHeroChoiceSignature = "";
 			throw;
 		}
-		catch (Exception ex2)
+		catch (Exception ex2) when (!MemoryFailure.Is(ex2))
 		{
 			LogMessage($"火石最新职业胜率获取失败：{ex2.Message}；选英雄回退{RecommendationLabel}推荐。");
 			return null;
@@ -1296,7 +1365,7 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 	private async Task<IReadOnlyDictionary<string, int>> TryReadScoresAsync(IReadOnlyCollection<string> currentCardIds, CancellationToken cancellationToken)
 	{
 		using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-		timeout.CancelAfter(TimeSpan.FromSeconds(3));
+		timeout.CancelAfter(TimeSpan.FromSeconds((_arenaScoreSource is NeteaseDirectArenaDraftSource) ? 10 : 3));
 		try
 		{
 			return await _arenaScoreSource.ReadScoresAsync(currentCardIds, timeout.Token);
@@ -1305,7 +1374,7 @@ public sealed class HearthstoneArenaNavigator : IConstructedNavigator
 		{
 			return new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 		}
-		catch (Exception ex2) when (!(ex2 is OperationCanceledException))
+		catch (Exception ex2) when (!(ex2 is OperationCanceledException) && !MemoryFailure.Is(ex2))
 		{
 			LogMessage("竞技场" + RecommendationLabel + "评分读取失败：" + ex2.Message);
 			return new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);

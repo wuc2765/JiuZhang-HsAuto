@@ -1,20 +1,20 @@
 {
   "schema": 1,
-  "generated_at_utc": "2026-11-23T12:40:18Z",
-  "release_dir": "<RELEASE_DIR>",
-  "official_dir": "<OFFICIAL_PACKAGE>",
-  "expected_count": 62,
+  "generated_at_utc": "2026-12-19T12:46:13Z",
+  "release_dir": "D:\\AutoHS\\clean\\out\\release",
+  "official_dir": "D:\\AutoHS\\pkg\\v0.9.75\\pkg\\HsAuto-Package-win-x64",
+  "expected_count": 59,
   "counts": {
-    "keep": 52,
+    "keep": 49,
     "replace": 10,
-    "remove": 44
+    "remove": 48
   },
   "files": [
     {
       "path": "Bai/Web/app.js",
       "action": "replace",
       "origin": "own",
-      "current_sha256": "bf1bcc113f8c49ff32d3bf12dcc1d035ff579f6529ab33bcb4bcbc8de52455bc",
+      "current_sha256": "dd35d2a8d214b0f428e5402ea4847cd092df0b7ce838779f3d3badfa9d350f5f",
       "official_sha256": "bf1bcc113f8c49ff32d3bf12dcc1d035ff579f6529ab33bcb4bcbc8de52455bc",
       "reason": "content must be cleaned in Phase 2"
     },
@@ -30,7 +30,7 @@
       "path": "Bai/Web/assets/icon-standard.ico",
       "action": "replace",
       "origin": "own",
-      "current_sha256": "638d919eb60a35e6b5242e768998f671baba1999de5a391a763fd7944d52d462",
+      "current_sha256": "5e4dbec4a93ad6a1bf037f595bc2491e112575e7cc944eff8e93cee3189ac531",
       "official_sha256": "638d919eb60a35e6b5242e768998f671baba1999de5a391a763fd7944d52d462",
       "reason": "content must be cleaned in Phase 2"
     },
@@ -38,7 +38,7 @@
       "path": "Bai/Web/assets/icon-standard.png",
       "action": "replace",
       "origin": "own",
-      "current_sha256": "40faf54c78afb37732415aa51e236f7714d615da4c694bd2fc9beecac113a61a",
+      "current_sha256": "d6e54f0dd50ad240c88230f810f7bffb4e1cdce9c69f725a42c56b204ee8b3c3",
       "official_sha256": "40faf54c78afb37732415aa51e236f7714d615da4c694bd2fc9beecac113a61a",
       "reason": "content must be cleaned in Phase 2"
     },
@@ -46,7 +46,7 @@
       "path": "Bai/Web/assets/icon.ico",
       "action": "replace",
       "origin": "own",
-      "current_sha256": "8d8134e7305c54484423724e7eb52995065b6321b3a5f453c66152bea32df3d8",
+      "current_sha256": "683efcf5e395af4fe43a1daa3de027199cdf8f29368dfb428ba397a19154df37",
       "official_sha256": "8d8134e7305c54484423724e7eb52995065b6321b3a5f453c66152bea32df3d8",
       "reason": "content must be cleaned in Phase 2"
     },
@@ -54,7 +54,7 @@
       "path": "Bai/Web/assets/icon.png",
       "action": "replace",
       "origin": "own",
-      "current_sha256": "d2c80661d1cbcdecac11d28927aa67d2becca3f9ef2e54b24160ce31a8a88655",
+      "current_sha256": "af1df5576eeec60070602b5ba6079c2b1102faf3e02dc3ba1a88243f015eb10c",
       "official_sha256": "d2c80661d1cbcdecac11d28927aa67d2becca3f9ef2e54b24160ce31a8a88655",
       "reason": "content must be cleaned in Phase 2"
     },
@@ -62,7 +62,7 @@
       "path": "Bai/Web/assets/jiuzhang-wordmark.png",
       "action": "replace",
       "origin": "own",
-      "current_sha256": "0de1c12bf1f34871a734c0e1a0365b8eff995f3a890c9e981a8cfb91f22d286e",
+      "current_sha256": "c7e173b5c905e2de072db4627d6a0f01cac219fdc7ab2ff98709209e9a6a4e14",
       "official_sha256": null,
       "reason": "content must be cleaned in Phase 2"
     },
@@ -70,7 +70,7 @@
       "path": "Bai/Web/bai.css",
       "action": "replace",
       "origin": "own",
-      "current_sha256": "675e2d049f760a2cee90c9b421f905acef1764b8c3f35a78e962c33342744137",
+      "current_sha256": "d8273eda62ca8321aee25b84831083e9ec25eff24391822802d3ed4fbda68d02",
       "official_sha256": "675e2d049f760a2cee90c9b421f905acef1764b8c3f35a78e962c33342744137",
       "reason": "content must be cleaned in Phase 2"
     },
@@ -78,7 +78,7 @@
       "path": "Bai/Web/bridge.js",
       "action": "replace",
       "origin": "own",
-      "current_sha256": "741653de5ca21c19e9e01be4e5b9b3ce59d6ea86351cd12245b222f614dbbfec",
+      "current_sha256": "f1748985ab0f9e7352c2a727ba2b95961ec951d27aef1e14876a911bd9fba4c3",
       "official_sha256": "741653de5ca21c19e9e01be4e5b9b3ce59d6ea86351cd12245b222f614dbbfec",
       "reason": "content must be cleaned in Phase 2"
     },
@@ -86,7 +86,7 @@
       "path": "Bai/Web/design.css",
       "action": "replace",
       "origin": "own",
-      "current_sha256": "9354b76b4b317380bedad47536235a5ef5871f4555db9e463674c9649a881a3e",
+      "current_sha256": "cfc9475f8acf176252f7f91657a61abd237a7f65bc0d7540b9a3805a0f3a84bb",
       "official_sha256": "9354b76b4b317380bedad47536235a5ef5871f4555db9e463674c9649a881a3e",
       "reason": "content must be cleaned in Phase 2"
     },
@@ -94,7 +94,7 @@
       "path": "Bai/Web/index.html",
       "action": "replace",
       "origin": "own",
-      "current_sha256": "3a6163c57138256642bf4486d29a70c7571da324e648abe10a05d5fdb1745e40",
+      "current_sha256": "389b89951d732699e2978e7237a72c06384c1d9d51216c354d9c81f47c1e7c95",
       "official_sha256": "7f668304697376a0f44dad1f38c4ab2f3893725ba044f86da112aae327e08e17",
       "reason": "content must be cleaned in Phase 2"
     },
@@ -404,19 +404,19 @@
     },
     {
       "path": "BepInEx.Runtime/BepInEx/hsreplay/hdt_v2.dll",
-      "action": "keep",
-      "origin": "official-runtime",
+      "action": "remove",
+      "origin": "remove",
       "current_sha256": "cd9f4041ece2f39adc4c734d90399d20947d3c29964dd456961980cb91907e03",
       "official_sha256": "cd9f4041ece2f39adc4c734d90399d20947d3c29964dd456961980cb91907e03",
-      "reason": "declared official runtime"
+      "reason": "retired official native input loader (D14)"
     },
     {
       "path": "BepInEx.Runtime/BepInEx/native/hsloader.dll",
-      "action": "keep",
-      "origin": "official-runtime",
+      "action": "remove",
+      "origin": "remove",
       "current_sha256": "cd9f4041ece2f39adc4c734d90399d20947d3c29964dd456961980cb91907e03",
       "official_sha256": "cd9f4041ece2f39adc4c734d90399d20947d3c29964dd456961980cb91907e03",
-      "reason": "declared official runtime"
+      "reason": "retired official native input loader (D14)"
     },
     {
       "path": "BepInEx.Runtime/doorstop_config.ini",
@@ -446,7 +446,7 @@
       "path": "Data/hdt-by-id.json",
       "action": "keep",
       "origin": "official-runtime",
-      "current_sha256": "1b683c7be65f47c84d277044c3bd664eeeeeaf623e888f21b92274a025ec826d",
+      "current_sha256": "fd8edd08954dc67787a343faeec82642ae6f53a65bce787391a7b0b20f4c8bc5",
       "official_sha256": "1b683c7be65f47c84d277044c3bd664eeeeeaf623e888f21b92274a025ec826d",
       "reason": "declared official runtime"
     },
@@ -558,7 +558,7 @@
       "path": "HsAuto.dll",
       "action": "keep",
       "origin": "generated",
-      "current_sha256": "0474e58b01d4d4b8f8d3801b397841b293777e31134bcb6008a0be672cf24583",
+      "current_sha256": "54509f1f95b4b8f462514d7279e5e8e5bc32b927401f758392a816f62a439560",
       "official_sha256": null,
       "reason": ""
     },
@@ -566,7 +566,7 @@
       "path": "WebView2Loader.dll",
       "action": "keep",
       "origin": "own",
-      "current_sha256": null,
+      "current_sha256": "12f7708910e1aac5cc9ac43603d122f1d2e770ae2651830a07ef8b3117f28c55",
       "official_sha256": null,
       "reason": "Microsoft WebView2 native loader required by D6 single-file build"
     },
@@ -574,7 +574,7 @@
       "path": "HsAuto.exe",
       "action": "keep",
       "origin": "generated",
-      "current_sha256": "23ed9503b7bd82e2dc54733fc0c8d35db876d08783fe3c88fdef870f4f043f15",
+      "current_sha256": "fc0bfb088ae4e494edf0e40422bcb702bffa2c65e93cde118108dc660573c8fd",
       "official_sha256": "ecd77819ca325e9dbd3da1b4645873efb5d7a888a5bfdd1980b54bd8c9182ed1",
       "reason": ""
     },
@@ -596,19 +596,27 @@
     },
     {
       "path": "hdt.dll",
-      "action": "keep",
-      "origin": "generated",
+      "action": "remove",
+      "origin": "remove",
       "current_sha256": "4ca861f70e1d95b2a34346afdeb2ca1899c4e07fbbc96136bf5c49c9f281da86",
       "official_sha256": "27eb874f6a1c82a4cbf145cb6d0f192db63bdca5fb9e83f7922f37e7a252911c",
-      "reason": ""
+      "reason": "replaced by neutral pure-managed overlay_bridge.dll (D14)"
     },
     {
       "path": "hdt_v3.dll",
-      "action": "keep",
-      "origin": "official-runtime",
+      "action": "remove",
+      "origin": "remove",
       "current_sha256": "5680d626c43528ed90f49da43f2df5158ac6fbd4ee92a3be344e19ed904bb8d5",
       "official_sha256": "5680d626c43528ed90f49da43f2df5158ac6fbd4ee92a3be344e19ed904bb8d5",
-      "reason": "declared official runtime"
+      "reason": "retired official WebView compat patcher (D14)"
+    },
+    {
+      "path": "overlay_bridge.dll",
+      "action": "keep",
+      "origin": "generated",
+      "current_sha256": "db72f3ed70edbf83299f255996edff54e194f5904f8bbfeb0230c970130885f9",
+      "official_sha256": null,
+      "reason": "rebuilt pure-managed UnityBridge plugin (D14)"
     },
     {
       "path": "hsd.dll",

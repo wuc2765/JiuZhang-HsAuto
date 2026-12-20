@@ -9,15 +9,23 @@ public sealed record BotSettings
 
 	public string HearthstoneRoot { get; set; } = "";
 
+	public bool UseGlobalHearthstonePath { get; set; }
+
+	public string GlobalHearthstonePath { get; set; } = "";
+
 	public bool ArrangeConcurrentHearthstoneWindows { get; set; } = true;
 
 	public bool EnableAutoRunOnManualScriptStart { get; set; } = true;
 
-	public bool CloseToTray { get; set; } = true;
+	public bool CloseToTray { get; set; }
 
 	public bool EnableDailyRestart { get; set; }
 
 	public string DailyRestartTime { get; set; } = "";
+
+	public bool EnableWeeklyRestart { get; set; }
+
+	public DayOfWeek WeeklyRestartDay { get; set; } = DayOfWeek.Monday;
 
 	public bool EnableDailyShutdown { get; set; }
 
@@ -60,6 +68,8 @@ public sealed record BotSettings
 	public bool StopAfterUndergroundArenaUnlocked { get; set; }
 
 	public bool SpendAllGoldOnArenaTickets { get; set; }
+
+	public long? ArenaTicketGoldBudget { get; set; }
 
 	public bool EnableStopAtConstructedRank { get; set; }
 
@@ -131,7 +141,13 @@ public sealed record BotSettings
 
 	public bool AutoManageQuests { get; set; } = true;
 
+	public bool KeepFriendlyChallengeQuest { get; set; }
+
+	public bool TrackExpansionCollection { get; set; }
+
 	public bool AutoClaimAchievements { get; set; } = true;
+
+	public bool AutoContinueJourney { get; set; }
 
 	public bool ShrinkHearthstoneWindowOnLaunch { get; set; }
 
@@ -272,7 +288,7 @@ public sealed record BotSettings
 
 	public string RunEndTime { get; set; } = "23:00:00";
 
-	public bool EnableWatchdog { get; set; } = false;
+	public bool EnableWatchdog { get; set; } = true;
 
 	public int WatchdogHeartbeatTimeoutSeconds { get; set; } = 240;
 

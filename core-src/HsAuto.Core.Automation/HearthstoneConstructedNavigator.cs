@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
@@ -580,7 +581,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 			{
 				throw;
 			}
-			catch
+			catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 			{
 			}
 		}
@@ -625,7 +626,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 		{
 			throw;
 		}
-		catch (Exception ex2)
+		catch (Exception ex2) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 		{
 			LogMessage("读取传统卡组目录异常：" + ex2.Message);
 			return Array.Empty<ConstructedRotationDeck>();
@@ -650,7 +651,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 		{
 			throw;
 		}
-		catch
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			return Array.Empty<string>();
 		}
@@ -768,7 +769,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 		{
 			throw;
 		}
-		catch
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			return false;
 		}
@@ -826,7 +827,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 		{
 			throw;
 		}
-		catch
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			return false;
 		}
@@ -996,6 +997,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 			}
 			RememberSelectedDeck(deckKey);
 		}
+		long preparationStarted = Stopwatch.GetTimestamp();
 		if (settings.AutoClaimRewardTrack)
 		{
 			AchievementClaimResult achievementClaimResult = await new PreMatchRewardCoordinator(_client).ClaimBeforeMatchAsync(LogMessage, cancellationToken);
@@ -1019,7 +1021,12 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 				return true;
 			}
 		}
-		await DelayHumanizedMatchStartAsync(settings, cancellationToken);
+		if (!(await new JourneyProgressionCoordinator(_client).CheckBeforeMatchAsync(settings.AutoContinueJourney, LogMessage, cancellationToken)))
+		{
+			SetBlockingStatus("等待匹配界面稳定");
+			return true;
+		}
+		await DelayHumanizedMatchStartAsync(settings, Stopwatch.GetElapsedTime(preparationStarted), cancellationToken);
 		if (BeforeMatchStartCheck != null)
 		{
 			MatchStartPreflightResult matchStartPreflightResult = await BeforeMatchStartCheck(settings, cancellationToken);
@@ -1089,16 +1096,20 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 		return false;
 	}
 
-	private async Task DelayHumanizedMatchStartAsync(ConstructedSettings settings, CancellationToken cancellationToken)
+	private async Task DelayHumanizedMatchStartAsync(ConstructedSettings settings, TimeSpan preparationTime, CancellationToken cancellationToken)
 	{
-		if (settings.EnableHumanizedAutomation && _humanizedInteractionPacer != null)
+		if (!settings.EnableHumanizedAutomation || _humanizedInteractionPacer == null)
 		{
-			Func<bool>? humanizedAutomationEnabled = _humanizedAutomationEnabled;
-			if (humanizedAutomationEnabled != null && humanizedAutomationEnabled())
+			return;
+		}
+		Func<bool>? humanizedAutomationEnabled = _humanizedAutomationEnabled;
+		if (humanizedAutomationEnabled != null && humanizedAutomationEnabled())
+		{
+			HumanizedActionCategory category = ((_hasQueuedMatchThisSession || _hasObservedConstructedGameplayThisSession) ? HumanizedActionCategory.PostGameQueue : HumanizedActionCategory.MatchStart);
+			int num = await _humanizedInteractionPacer.DelayAsync(category, enabled: true, cancellationToken, MatchStartRequestSequence, preparationTime);
+			if (num != 0)
 			{
-				HumanizedActionCategory category = (_hasQueuedMatchThisSession ? HumanizedActionCategory.PostGameQueue : HumanizedActionCategory.MatchStart);
-				int value = await _humanizedInteractionPacer.DelayAsync(category, enabled: true, cancellationToken);
-				LogMessage((category == HumanizedActionCategory.PostGameQueue) ? $"传统最强AI拟人局间休息 {value} 毫秒后开始下一局传统对战" : $"传统最强AI拟人观察套牌大厅 {value} 毫秒后开始传统对战匹配");
+				LogMessage((category == HumanizedActionCategory.PostGameQueue) ? $"传统最强AI拟人局间休息 {num} 毫秒后开始下一局传统对战" : $"传统最强AI拟人观察套牌大厅 {num} 毫秒后开始传统对战匹配");
 			}
 		}
 	}
@@ -1131,7 +1142,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 		{
 			throw;
 		}
-		catch
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			return false;
 		}
@@ -1188,7 +1199,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 		{
 			throw;
 		}
-		catch
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			return DeckSelectionState.Unknown;
 		}
@@ -1273,7 +1284,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 			}, 5000, cancellationToken);
 			return bridgeResponse.Ok ? new JsonElement?(bridgeResponse.Data) : ((JsonElement?)null);
 		}
-		catch
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			return null;
 		}
@@ -1455,7 +1466,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 				{
 					throw;
 				}
-				catch
+				catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 				{
 				}
 			}
@@ -1481,7 +1492,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 		{
 			throw;
 		}
-		catch
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			return null;
 		}
@@ -1515,7 +1526,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 		{
 			throw;
 		}
-		catch
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			return null;
 		}
@@ -1734,7 +1745,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 			}
 			return num;
 		}
-		catch
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			return false;
 		}
@@ -2067,7 +2078,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 		{
 			throw;
 		}
-		catch
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			return false;
 		}
@@ -2097,7 +2108,7 @@ public sealed class HearthstoneConstructedNavigator : IConstructedNavigator
 			JsonElement value;
 			return bridgeResponse.Ok && bridgeResponse.Data.TryGetProperty("count", out value) && value.ValueKind == JsonValueKind.Number && value.GetInt32() > 0;
 		}
-		catch
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			return false;
 		}

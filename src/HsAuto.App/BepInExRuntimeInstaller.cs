@@ -23,11 +23,20 @@ internal static class BepInExRuntimeInstaller
 
 	public const string BundleDirectoryName = "BepInEx.Runtime";
 
-	public const string WebViewPatcherFileName = "hdt_v3.dll";
+	private static readonly string[] LegacyWebViewPatcherPaths =
+	[
+		"BepInEx\\patchers\\hswebcompat.dll",
+		"BepInEx\\patchers\\hdt_v3.dll",
+		"BepInEx\\patchers\\HSA_v3.dll"
+	];
 
-	private const string WebViewPatcherRelativePath = "BepInEx\\patchers\\hdt_v3.dll";
+	private static readonly string[] RetiredNativeLoaderPaths =
+	[
+		"BepInEx\\native\\hsloader.dll",
+		"BepInEx\\hsreplay\\hdt_v2.dll"
+	];
 
-	private const string LegacyWebViewPatcherRelativePath = "BepInEx\\patchers\\hswebcompat.dll";
+	private const string RetiredNativeLoaderSha256 = "CD9F4041ECE2F39ADC4C734D90399D20947D3C29964DD456961980CB91907E03";
 
 	private const string CoreLibraryOverrideDirectory = "BepInEx\\corelib_override_full";
 
@@ -35,66 +44,54 @@ internal static class BepInExRuntimeInstaller
 
 	private static readonly Version MinimumSupportedDoorstopVersion = new Version(4, 5, 0, 0);
 
-	private static readonly string[] RequiredRuntimeFiles = new string[12]
+	private static readonly string[] RequiredRuntimeFiles = new string[11]
 	{
-		"winhttp.dll", "doorstop_config.ini", "BepInEx\\core\\0Harmony.dll", "BepInEx\\core\\BepInEx.dll", "BepInEx\\core\\BepInEx.Preloader.dll", "BepInEx\\hsreplay\\hdt_v2.dll", "BepInEx\\corelib_override_full\\mscorlib.dll", "BepInEx\\corelib_override_full\\System.dll", "BepInEx\\corelib_override_full\\System.Core.dll", "BepInEx\\corelib_override_full\\System.Security.dll",
-		"BepInEx\\corelib_override_full\\System.Net.Http.dll", "BepInEx\\corelib_override_full\\Mono.Security.dll"
+		"winhttp.dll", "doorstop_config.ini", "BepInEx\\core\\0Harmony.dll", "BepInEx\\core\\BepInEx.dll", "BepInEx\\core\\BepInEx.Preloader.dll", "BepInEx\\corelib_override_full\\mscorlib.dll", "BepInEx\\corelib_override_full\\System.dll", "BepInEx\\corelib_override_full\\System.Core.dll", "BepInEx\\corelib_override_full\\System.Security.dll", "BepInEx\\corelib_override_full\\System.Net.Http.dll",
+		"BepInEx\\corelib_override_full\\Mono.Security.dll"
 	};
 
 	public static BepInExInstallPlan CreateInstallPlan(string hearthstoneRoot)
 	{
-		return CreateInstallPlan(hearthstoneRoot, ResolveBundleRoot(), Path.Combine(AppContext.BaseDirectory, "hdt_v3.dll"));
+		return CreateInstallPlan(hearthstoneRoot, ResolveBundleRoot());
 	}
 
-	internal static BepInExInstallPlan CreateInstallPlan(string hearthstoneRoot, string? bundleRoot, string webViewPatcherSource)
+	internal static BepInExInstallPlan CreateInstallPlan(string hearthstoneRoot, string? bundleRoot)
 	{
-		bool flag = IsRuntimeReady(hearthstoneRoot, out string status);
-		if (!File.Exists(webViewPatcherSource))
-		{
-			throw new FileNotFoundException("发布包中缺少网页兼容组件 hdt_v3.dll，请重新解压完整发布包。", webViewPatcherSource);
-		}
-		if (!TryReadWebViewPatcherVersion(webViewPatcherSource, out Version version))
-		{
-			throw new InvalidDataException("发布包中的网页兼容组件无效，请重新解压完整发布包。");
-		}
-		string text = Path.Combine(hearthstoneRoot, "BepInEx\\patchers\\hdt_v3.dll");
-		bool flag2 = FilesHaveSameContent(webViewPatcherSource, text) || (TryReadWebViewPatcherVersion(text, out Version version2) && version2 == version);
+		bool runtimeReady = IsRuntimeReady(hearthstoneRoot, out string status);
 		if (bundleRoot != null)
 		{
 			ValidateBundle(bundleRoot, hearthstoneRoot);
 		}
-		string mismatchedRelativePath = "";
-		bool flag3 = bundleRoot == null || IsBundleSynchronizedAtTarget(bundleRoot, hearthstoneRoot, out mismatchedRelativePath);
-		string path = Path.Combine(hearthstoneRoot, "BepInEx\\patchers\\hswebcompat.dll");
-		ScriptRepairFiles.EnsureNoRedirectedAncestors(path);
-		if ((flag & flag3 & flag2) && !IsLegacyWebViewPatcher(path))
-		{
-			return new BepInExInstallPlan(RequiresInstall: false, status, Array.Empty<BepInExFileCopy>());
-		}
-		if (!flag && bundleRoot == null)
+		else if (!runtimeReady)
 		{
 			throw new DirectoryNotFoundException("发布包中缺少 BepInEx.Runtime，无法自动安装 BepInEx。请重新解压完整发布包。当前状态：" + status);
 		}
-		if (flag && !flag3)
+
+		string mismatch = "";
+		bool synchronized = bundleRoot == null || IsBundleSynchronizedAtTarget(bundleRoot, hearthstoneRoot, out mismatch);
+		string[] legacyPatchers = FindLegacyRuntimeFiles(hearthstoneRoot);
+		if (runtimeReady && synchronized && legacyPatchers.Length == 0)
 		{
-			status = "BepInEx 运行文件与发布包不一致，需要修复 " + mismatchedRelativePath;
+			return new BepInExInstallPlan(false, status, Array.Empty<BepInExFileCopy>());
 		}
-		else if (flag && !flag2)
+		if (runtimeReady)
 		{
-			status = "内置活动网页兼容组件需要安装或更新";
+			status = synchronized ? "需要移除已停用的活动网页兼容组件" : "BepInEx 运行文件与发布包不一致，需要修复 " + mismatch;
 		}
-		List<BepInExFileCopy> list = (from copy in ((bundleRoot == null) ? Enumerable.Empty<string>() : Directory.EnumerateFiles(bundleRoot, "*", SearchOption.AllDirectories)).Select((string sourcePath) =>
+		var files = new List<BepInExFileCopy>();
+		if (bundleRoot != null)
+		{
+			foreach (string sourcePath in Directory.EnumerateFiles(bundleRoot, "*", SearchOption.AllDirectories))
 			{
 				string relativePath = Path.GetRelativePath(bundleRoot, sourcePath);
-				return new BepInExFileCopy(sourcePath, Path.Combine(hearthstoneRoot, relativePath), relativePath);
-			})
-			where !string.Equals(copy.RelativePath, "BepInEx\\patchers\\hdt_v3.dll", StringComparison.OrdinalIgnoreCase) && !string.Equals(copy.RelativePath, "BepInEx\\patchers\\hswebcompat.dll", StringComparison.OrdinalIgnoreCase) && !FilesHaveSameContent(copy.SourcePath, copy.TargetPath)
-			select copy).ToList();
-		if (!flag2)
-		{
-			list.Add(new BepInExFileCopy(webViewPatcherSource, text, "BepInEx\\patchers\\hdt_v3.dll"));
+				string targetPath = Path.Combine(hearthstoneRoot, relativePath);
+				if (!IsRetiredRuntimePath(relativePath) && !FilesHaveSameContent(sourcePath, targetPath))
+				{
+					files.Add(new BepInExFileCopy(sourcePath, targetPath, relativePath));
+				}
+			}
 		}
-		return new BepInExInstallPlan(RequiresInstall: true, status, list);
+		return new BepInExInstallPlan(true, status, files);
 	}
 
 	public static async Task<int> ApplyInstallPlanAsync(BepInExInstallPlan plan, string hearthstoneRoot, CancellationToken cancellationToken)
@@ -143,11 +140,25 @@ internal static class BepInExRuntimeInstaller
 		{
 			throw new IOException("BepInEx 文件复制完成，但完整性检查未通过：" + status);
 		}
-		string path2 = Path.Combine(hearthstoneRoot, "BepInEx\\patchers\\hswebcompat.dll");
-		ScriptRepairFiles.EnsureNoRedirectedAncestors(path2);
-		if (TryReadWebViewPatcherVersion(Path.Combine(hearthstoneRoot, "BepInEx\\patchers\\hdt_v3.dll"), out Version _) && IsLegacyWebViewPatcher(path2))
+		foreach (string legacyPatcher in FindLegacyRuntimeFiles(hearthstoneRoot))
 		{
-			File.Delete(path2);
+			for (int attempt = 0; ; attempt++)
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+				ScriptRepairFiles.EnsureNoRedirectedAncestors(legacyPatcher);
+				try
+				{
+					if (IsLegacyWebViewPatcher(legacyPatcher))
+					{
+						File.Delete(legacyPatcher);
+					}
+					break;
+				}
+				catch (IOException) when (attempt < 9)
+				{
+					await Task.Delay(300, cancellationToken);
+				}
+			}
 		}
 		return copied;
 	}
@@ -263,7 +274,7 @@ internal static class BepInExRuntimeInstaller
 		foreach (string item in Directory.EnumerateFiles(bundleRoot, "*", SearchOption.AllDirectories))
 		{
 			string relativePath = Path.GetRelativePath(bundleRoot, item);
-			if (!string.Equals(relativePath, "BepInEx\\patchers\\hdt_v3.dll", StringComparison.OrdinalIgnoreCase) && !FilesHaveSameContent(item, Path.Combine(hearthstoneRoot, relativePath)))
+			if (!IsRetiredRuntimePath(relativePath) && !FilesHaveSameContent(item, Path.Combine(hearthstoneRoot, relativePath)))
 			{
 				mismatchedRelativePath = relativePath;
 				return false;
@@ -301,32 +312,83 @@ internal static class BepInExRuntimeInstaller
 		}
 	}
 
-	private static bool TryReadWebViewPatcherVersion(string path, out Version? version)
+	private static bool IsLegacyWebViewPatcher(string path)
 	{
-		version = null;
+		if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+		{
+			return false;
+		}
 		try
 		{
-			AssemblyName assemblyName = AssemblyName.GetAssemblyName(path);
-			version = assemblyName.Version;
-			return assemblyName.Name == "hdt_v3" && version != null;
+			return AssemblyName.GetAssemblyName(path).Name is "hswebcompat" or "hdt_v3" or "HSA_v3";
 		}
-		catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException || ex is BadImageFormatException) ? true : false)
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException)
 		{
 			return false;
 		}
 	}
 
-	private static bool IsLegacyWebViewPatcher(string path)
+	internal static bool IsRetiredRuntimePath(string relativePath)
 	{
-		try
+		string windowsPath = relativePath.Replace('/', '\\');
+		return LegacyWebViewPatcherPaths.Contains(windowsPath, StringComparer.OrdinalIgnoreCase)
+			|| RetiredNativeLoaderPaths.Contains(windowsPath, StringComparer.OrdinalIgnoreCase);
+	}
+
+	private static string[] FindLegacyRuntimeFiles(string hearthstoneRoot)
+	{
+		var files = new List<string>();
+		foreach (string relativePath in LegacyWebViewPatcherPaths)
 		{
-			string name = AssemblyName.GetAssemblyName(path).Name;
-			return (name == "hswebcompat" || name == "hdt_v3") ? true : false;
+			string path = Path.Combine(hearthstoneRoot, relativePath);
+			ScriptRepairFiles.EnsureNoRedirectedAncestors(path);
+			if (IsLegacyWebViewPatcher(path))
+			{
+				files.Add(path);
+			}
 		}
-		catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException || ex is BadImageFormatException) ? true : false)
+		return files.ToArray();
+	}
+
+	internal static string[] CleanupRetiredNativeComponents(string hearthstoneRoot)
+	{
+		string root = ScriptRepairFiles.ValidateGameRoot(hearthstoneRoot);
+		var warnings = new List<string>();
+		foreach (string relativePath in RetiredNativeLoaderPaths)
 		{
-			return false;
+			string path = Path.Combine(root, relativePath);
+			try
+			{
+				ScriptRepairFiles.EnsureNoRedirectedAncestors(path);
+				if (File.Exists(path))
+				{
+					if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+					{
+						continue;
+					}
+					string hash;
+					using (FileStream file = File.OpenRead(path))
+					{
+						hash = Convert.ToHexString(SHA256.HashData(file));
+					}
+					if (!string.Equals(hash, RetiredNativeLoaderSha256, StringComparison.OrdinalIgnoreCase))
+					{
+						continue;
+					}
+					File.Delete(path);
+				}
+				string parent = Path.GetDirectoryName(path)!;
+				if (Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any())
+				{
+					Directory.Delete(parent, recursive: false);
+				}
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+			{
+				warnings.Add($"旧组件 {relativePath} 清理暂未完成，下次启动重试：{ex.Message}");
+			}
 		}
+		return warnings.ToArray();
 	}
 
 	private static bool TryValidateNativeLoaderArchitecture(string hearthstoneRoot, out string status)

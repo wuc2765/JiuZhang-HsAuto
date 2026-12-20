@@ -21,6 +21,7 @@ public sealed class AchievementClaimCoordinator(UnityBridgeClient client)
 		TimeSpan nextProgress = TimeSpan.Zero;
 		TimeSpan lastProgress = TimeSpan.Zero;
 		int lastPending = int.MaxValue;
+		AchievementAcknowledgementWait acknowledgement = new AchievementAcknowledgementWait();
 		try
 		{
 			while (timer.Elapsed < TimeSpan.FromMinutes(10.0) && timer.Elapsed - lastProgress < TimeSpan.FromSeconds(120.0))
@@ -32,6 +33,7 @@ public sealed class AchievementClaimCoordinator(UnityBridgeClient client)
 				if (!bridgeResponse.Ok)
 				{
 					log("成就检查失败：" + bridgeResponse.Error);
+					acknowledgement.Reset();
 					int num = failures + 1;
 					failures = num;
 					if (num >= 3)
@@ -55,6 +57,11 @@ public sealed class AchievementClaimCoordinator(UnityBridgeClient client)
 				}
 				bool flag = ReadBool(bridgeResponse.Data, "cleanupPending");
 				int num3 = ReadInt(bridgeResponse.Data, "pendingCount");
+				if (acknowledgement.CanDefer(bridgeResponse.Data, timer.Elapsed))
+				{
+					log($"成就领取有 {num3} 项已提交，连续 30 秒未收到确认且没有奖励弹窗。保留领取状态，下一次匹配前复核。");
+					return AchievementClaimResult.Ready;
+				}
 				if (num2 > 0 || num3 < lastPending || ReadBool(bridgeResponse.Data, "popupDismissed"))
 				{
 					lastProgress = timer.Elapsed;
@@ -91,7 +98,7 @@ public sealed class AchievementClaimCoordinator(UnityBridgeClient client)
 		{
 			throw;
 		}
-		catch (Exception ex2)
+		catch (Exception ex2) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 		{
 			log("成就检查异常：" + ex2.Message);
 			return AchievementClaimResult.Recover;
@@ -102,7 +109,7 @@ public sealed class AchievementClaimCoordinator(UnityBridgeClient client)
 
 	private static int ReadInt(JsonElement data, string name)
 	{
-		if (!data.TryGetProperty(name, out var value) || !value.TryGetInt32(out var value2))
+		if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var value2))
 		{
 			return 0;
 		}
@@ -111,7 +118,7 @@ public sealed class AchievementClaimCoordinator(UnityBridgeClient client)
 
 	private static bool ReadBool(JsonElement data, string name)
 	{
-		if (data.TryGetProperty(name, out var value))
+		if (data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var value))
 		{
 			return value.ValueKind == JsonValueKind.True;
 		}
@@ -120,7 +127,7 @@ public sealed class AchievementClaimCoordinator(UnityBridgeClient client)
 
 	private static string ReadText(JsonElement data, string name)
 	{
-		if (!data.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
+		if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
 		{
 			return "";
 		}

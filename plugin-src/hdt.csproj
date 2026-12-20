@@ -1,7 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <AssemblyName>hdt</AssemblyName>
-    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <AssemblyName>overlay_bridge</AssemblyName>
+    <GenerateAssemblyCompanyAttribute>False</GenerateAssemblyCompanyAttribute>
+    <GenerateAssemblyConfigurationAttribute>False</GenerateAssemblyConfigurationAttribute>
+    <GenerateAssemblyFileVersionAttribute>False</GenerateAssemblyFileVersionAttribute>
+    <GenerateAssemblyInformationalVersionAttribute>False</GenerateAssemblyInformationalVersionAttribute>
+    <GenerateAssemblyProductAttribute>False</GenerateAssemblyProductAttribute>
+    <GenerateAssemblyTitleAttribute>False</GenerateAssemblyTitleAttribute>
+    <GenerateAssemblyVersionAttribute>False</GenerateAssemblyVersionAttribute>
     <TargetFramework>netstandard2.0</TargetFramework>
   </PropertyGroup>
   <PropertyGroup>
@@ -13,6 +19,11 @@
   <PropertyGroup>
     <HearthstoneDir Condition="'$(HearthstoneDir)' == ''">$(MSBuildThisFileDirectory)..\refs\Hearthstone</HearthstoneDir>
   </PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>HsAuto.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
   <ItemDefinitionGroup>
     <Reference>
       <Private>false</Private>
@@ -39,6 +50,9 @@
     </Reference>
     <Reference Include="Blizzard.T5.Core">
       <HintPath>$(HearthstoneDir)\Hearthstone_Data\Managed\Blizzard.T5.Core.dll</HintPath>
+    </Reference>
+    <Reference Include="Blizzard.T5.Game">
+      <HintPath>$(HearthstoneDir)\Hearthstone_Data\Managed\Blizzard.T5.Game.dll</HintPath>
     </Reference>
     <Reference Include="UnityEngine.TextRenderingModule">
       <HintPath>$(HearthstoneDir)\Hearthstone_Data\Managed\UnityEngine.TextRenderingModule.dll</HintPath>

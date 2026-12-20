@@ -12,6 +12,8 @@ public sealed class EmailLoginLease
 
 	public int Attempt { get; set; }
 
+	public bool RetryAfterCredentialRejection { get; set; }
+
 	public bool ManualVerification { get; set; }
 
 	public DateTime ExpiresAtUtc { get; set; }

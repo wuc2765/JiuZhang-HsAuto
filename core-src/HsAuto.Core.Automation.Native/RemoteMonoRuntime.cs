@@ -17,7 +17,13 @@ internal sealed class RemoteMonoRuntime : IDisposable
 {
 	internal sealed record NativeField(int Offset, bool IsStatic, ulong Type);
 
+	internal const string InvalidReadBounds = "Invalid remote address or read bound.";
+
+	internal const string ObjectUnavailable = "Remote object changed or became unavailable.";
+
 	internal const string SupportedRuntimeSha256 = "86A5A4DE6BCD74A637D63C96D822DC989D4FFAED6EF1C15C0E6E1F528AE6708F";
+
+	internal const string Unity6000RuntimeSha256 = "D5F7DD6AA2F367A220A6C61A6E85AFADE4DB7730139779BCD869BCDF69FA1D79";
 
 	private readonly SafeProcessHandle _handle;
 
@@ -49,6 +55,15 @@ internal sealed class RemoteMonoRuntime : IDisposable
 
 	public IReadOnlyDictionary<string, ulong> Classes => _classes;
 
+	internal static bool IsSupportedRuntime(string sha256)
+	{
+		if (sha256 == "86A5A4DE6BCD74A637D63C96D822DC989D4FFAED6EF1C15C0E6E1F528AE6708F" || sha256 == "D5F7DD6AA2F367A220A6C61A6E85AFADE4DB7730139779BCD869BCDF69FA1D79")
+		{
+			return true;
+		}
+		return false;
+	}
+
 	public RemoteMonoRuntime(int processId, bool battlegrounds = false)
 	{
 		_battlegrounds = battlegrounds;
@@ -67,9 +82,9 @@ internal sealed class RemoteMonoRuntime : IDisposable
 			ProcessModule processModule = ((IEnumerable)_process.Modules).Cast<ProcessModule>().Single((ProcessModule m) => m.ModuleName.Equals("mono-2.0-bdwgc.dll", StringComparison.OrdinalIgnoreCase));
 			_base = (ulong)((IntPtr)processModule.BaseAddress).ToInt64();
 			byte[] array = File.ReadAllBytes(processModule.FileName);
-			if (!Convert.ToHexString(SHA256.HashData(array)).Equals("86A5A4DE6BCD74A637D63C96D822DC989D4FFAED6EF1C15C0E6E1F528AE6708F", StringComparison.Ordinal))
+			if (!IsSupportedRuntime(Convert.ToHexString(SHA256.HashData(array))))
 			{
-				throw new NotSupportedException("最强AI3.0 尚未验证此 Mono 运行时，已停止读取，禁止猜测内存布局。");
+				throw new NotSupportedException("AI3.0 暂不支持当前炉石运行库，请更新脚本客户端后重试。已停止读取，禁止猜测内存布局。");
 			}
 			_handle = OpenProcess(1040u, inherit: false, processId);
 			if (_handle.IsInvalid)

@@ -366,7 +366,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 		catch (InvalidOperationException)
 		{
 		}
-		catch (Exception ex2)
+		catch (Exception ex2) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 		{
 			LogPrefetchError("AI3.0 回溯动画包采集暂未就绪：" + ex2.GetType().Name);
 		}
@@ -468,7 +468,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 			{
 				break;
 			}
-			catch (Exception ex2)
+			catch (Exception ex2) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 			{
 				LogPrefetchError("AI3.0 回溯动画包提前请求失败：" + ex2.Message);
 			}
@@ -684,7 +684,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 			catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
 			{
 			}
-			catch (Exception ex2) when (!(ex2 is OperationCanceledException))
+			catch (Exception ex2) when (!(ex2 is OperationCanceledException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 			{
 			}
 		}
@@ -1013,7 +1013,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 		{
 			await request.ConfigureAwait(continueOnCapturedContext: false);
 		}
-		catch (Exception)
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			lock (_sync)
 			{
@@ -1040,7 +1040,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 		{
 			return await WaitForRequestDeadlineAsync(request, FormalRequestDeadline, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 		}
-		catch (Exception ex) when (((Func<bool>)delegate
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex) && ((Func<bool>)delegate
 		{
 			// Could not convert BlockContainer to single expression
 			bool flag = !cancellationToken.IsCancellationRequested;
@@ -1504,7 +1504,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 			string value2 = state.Phase.ToString().Replace(' ', '_');
 			File.WriteAllBytes(Path.Combine(text, $"{value}-option-{desiredOptionId}-turn-{state.Turn}-{value2}.json"), requestJson);
 		}
-		catch (Exception)
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 		}
 	}
@@ -1604,7 +1604,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 					goto IL_0329;
 				}
 			}
-			catch (Exception ex2) when (!(ex2 is OperationCanceledException))
+			catch (Exception ex2) when (!(ex2 is OperationCanceledException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 			{
 				LogPrefetchError(ex2.Message);
 				goto IL_0329;
@@ -1634,7 +1634,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 			{
 				break;
 			}
-			catch (Exception ex2) when (!(ex2 is OperationCanceledException))
+			catch (Exception ex2) when (!(ex2 is OperationCanceledException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 			{
 				if (ex2 is NeteaseDirectAuthenticationException)
 				{
@@ -1766,7 +1766,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 			}
 			LogPrefetchError($"结束回合过渡已单次提交，服务端未生成动作：{predictResponse.Msg} (ret={predictResponse.Ret})；" + "保留当前 UUID，继续发送后续局面");
 		}
-		catch (Exception ex) when (!(ex is OperationCanceledException))
+		catch (Exception ex) when (!(ex is OperationCanceledException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			LogPrefetchError(ex.Message);
 		}
@@ -2167,7 +2167,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 				{
 					value = await task.ConfigureAwait(continueOnCapturedContext: false);
 				}
-				catch (Exception ex) when (!(ex is OperationCanceledException))
+				catch (Exception ex) when (!(ex is OperationCanceledException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 				{
 					if (ex is NeteaseDirectAuthenticationException)
 					{
@@ -2209,7 +2209,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 		{
 			await request.ConfigureAwait(continueOnCapturedContext: false);
 		}
-		catch (Exception)
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 		}
 	}
@@ -2276,7 +2276,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 				}
 				return new PredictPairResult(predictResponse, Successful: true, AllNotReady: false);
 			}
-			catch (Exception ex)
+			catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 			{
 				if (ex is NeteaseDirectAuthenticationException)
 				{
@@ -2298,7 +2298,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 		{
 			await request.ConfigureAwait(continueOnCapturedContext: false);
 		}
-		catch (Exception)
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 		}
 	}
@@ -2391,7 +2391,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 			Directory.CreateDirectory(text);
 			File.WriteAllBytes(Path.Combine(text, successful ? "ai2-last-success-state.json" : "ai2-last-rejected-state.json"), JsonSerializer.SerializeToUtf8Bytes(statePayload, JsonOptions));
 		}
-		catch (Exception)
+		catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 		}
 	}
@@ -2888,7 +2888,7 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 			Log?.Invoke($"最强AI2.0 已按盒子时序提前完成选择包 choiceId={snapshot.ChoiceId}：HTTP {stopwatch.Elapsed.TotalMilliseconds:0}ms，正式请求={requestCount}，候选={string.Join(',', snapshot.ChoiceEntityIds ?? Array.Empty<int>())}；等待 Unity 界面可点击后执行。");
 			return prefetchedChoiceResult;
 		}
-		catch (Exception ex) when (!(ex is OperationCanceledException))
+		catch (Exception ex) when (!(ex is OperationCanceledException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			LogPrefetchError($"选择包 choiceId={snapshot.ChoiceId} 提前请求失败：{ex.Message}；界面出现后按正式路径重试");
 			return null;
@@ -4234,12 +4234,14 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 	{
 		DateTimeOffset deadline = DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(2800.0);
 		DateTimeOffset refreshAfter = DateTimeOffset.UtcNow + NeteaseSnapshotRefreshRequiredException.RefreshAfter;
+		NeteasePredictStateSnapshot? failedSnapshot = null;
 		InvalidOperationException ex;
 		while (true)
 		{
+			failedSnapshot = null;
 			try
 			{
-				NeteasePredictStateSnapshot snapshot = _tracker.GetSnapshot();
+				NeteasePredictStateSnapshot snapshot = (failedSnapshot = _tracker.GetSnapshot());
 				bool flag;
 				int lastExecutedOptionsPacketId;
 				int lastExecutedSourceEntityId;
@@ -4256,6 +4258,10 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 					lastExecutedActionType = _lastExecutedActionType;
 				}
 				EnsureSnapshotSynchronized(snapshot, state, desiredOptionId, lastExecutedOptionsPacketId, lastExecutedSourceEntityId);
+				if (_tracker is Ai3PredictStateSource ai3PredictStateSource)
+				{
+					ai3PredictStateSource.ResetOpeningRecovery();
+				}
 				HashSet<int> powerLogHandIds = (from entity in EntityGroup(snapshot.Entities, "my_hands")
 					select ReadMapInt(entity, "ENTITY_ID") into entityId
 					where entityId > 0
@@ -4297,6 +4303,11 @@ public sealed class NeteaseDirectRecommendationSource : INeteaseBoxRecommendatio
 				break;
 			}
 			await Task.Delay(25, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+		}
+		cancellationToken.ThrowIfCancellationRequested();
+		if (failedSnapshot != null && _tracker is Ai3PredictStateSource ai3PredictStateSource2)
+		{
+			ai3PredictStateSource2.ObserveOpeningTimeout(state, ReadMapInt(FirstEntity(failedSnapshot.Entities, "game"), "TURN"));
 		}
 		throw ex ?? new InvalidOperationException("最强AI2.0 等待局面同步超时，尚未发送请求。");
 	}

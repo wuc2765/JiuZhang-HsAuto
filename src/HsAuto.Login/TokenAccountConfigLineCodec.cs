@@ -35,6 +35,42 @@ public static class TokenAccountConfigLineCodec
 
 	private static readonly string[] RegionKeys = new string[3] { "区服", "区域", "Region" };
 
+	public static string FormatSimple(TokenAccountConfigLine entry)
+	{
+		string text = entry.Account.Trim();
+		if (text.StartsWith('{') || text.StartsWith('[') || text == "HsAutoToken/v2 " || string.Equals(text, "HsAutoToken/v2", StringComparison.Ordinal) || text.Any((char c) =>
+		{
+			bool flag = char.IsWhiteSpace(c);
+			if (!flag)
+			{
+				bool flag2;
+				switch (c)
+				{
+				case '"':
+				case '\'':
+				case ',':
+				case ';':
+				case '|':
+				case '‘':
+				case '“':
+				case '，':
+				case '；':
+					flag2 = true;
+					break;
+				default:
+					flag2 = false;
+					break;
+				}
+				flag = flag2;
+			}
+			return flag;
+		}))
+		{
+			text = "\"" + text.Replace("\"", "\"'\"'\"") + "\"";
+		}
+		return text + " " + entry.Token.Trim();
+	}
+
 	public static string FormatComplete(TokenAccountConfigLine c)
 	{
 		return "HsAutoToken/v2 " + JsonSerializer.Serialize(new

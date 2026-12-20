@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,6 +13,12 @@ public sealed class MainMenuStartupCoordinator
 	private readonly Func<string, object, CancellationToken, Task<BridgeResponse>> _send;
 
 	private readonly TimeProvider _time;
+
+	private readonly Func<double> _nextStabilitySample;
+
+	private readonly Func<bool> _studioEnabled;
+
+	private TimeSpan _stabilityWait;
 
 	private DateTimeOffset? _stableSince;
 
@@ -35,6 +42,8 @@ public sealed class MainMenuStartupCoordinator
 
 	private int _startupPopupId;
 
+	private bool _startupPending;
+
 	private bool _returningInProgress;
 
 	private string _returningStage = "";
@@ -45,19 +54,25 @@ public sealed class MainMenuStartupCoordinator
 
 	public bool StartScreenVisible { get; private set; }
 
+	public bool IncludeEndOfGameXp { get; init; }
+
 	public Func<CancellationToken, Task>? MainMenuStable { get; set; }
 
 	public Func<Action<string>, CancellationToken, Task>? AnniversaryRewardClaim { get; set; }
 
+	private string StabilitySeconds => _stabilityWait.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture);
+
 	public MainMenuStartupCoordinator(UnityBridgeClient client)
-		: this((string command, object arguments, CancellationToken token) => client.SendAsync(command, arguments, 8000, token), TimeProvider.System)
+		: this((string command, object arguments, CancellationToken token) => client.SendAsync(command, arguments, 8000, token), TimeProvider.System, null, () => UnityBridgeSecurityRegistry.TryGet(client.PipeName, out UnityBridgeSecurityContext context) && context.GoldStudioEnabled)
 	{
 	}
 
-	internal MainMenuStartupCoordinator(Func<string, object, CancellationToken, Task<BridgeResponse>> send, TimeProvider time)
+	internal MainMenuStartupCoordinator(Func<string, object, CancellationToken, Task<BridgeResponse>> send, TimeProvider time, Func<double>? nextStabilitySample = null, Func<bool>? studioEnabled = null)
 	{
 		_send = send;
 		_time = time;
+		_nextStabilitySample = nextStabilitySample ?? new Func<double>(Random.Shared.NextDouble);
+		_studioEnabled = studioEnabled ?? (() => false);
 	}
 
 	public async Task<bool> TryHandleAsync(bool claimRewards, Action<string> log, CancellationToken token, bool claimAnniversaryRewards = false)
@@ -83,10 +98,11 @@ public sealed class MainMenuStartupCoordinator
 			{
 				return Failed(log, state.Error);
 			}
-			if (!state.Data.TryGetProperty("atMainMenu", out var _) && !Bool(state.Data, "activeGameplay"))
+			if (state.Data.ValueKind != JsonValueKind.Object || (!state.Data.TryGetProperty("atMainMenu", out var _) && !Bool(state.Data, "activeGameplay")))
 			{
 				return Failed(log, "主界面状态字段缺失");
 			}
+			now = _time.GetUtcNow();
 			StartScreenVisible = Bool(state.Data, "startScreen");
 			if (Bool(state.Data, "activeGameplay"))
 			{
@@ -97,9 +113,19 @@ public sealed class MainMenuStartupCoordinator
 				_nextAction = default;
 				return false;
 			}
+			bool startupPending = Bool(state.Data, "startupPending");
+			int popupId = Int(state.Data, "startupPopupId");
+			if (_startupPending != startupPending || _startupPopupId != popupId)
+			{
+				ResetReadiness();
+				_startupPending = startupPending;
+				_startupPopupId = popupId;
+			}
+			string startupPopupKind = state.Data.TryGetProperty("startupPopupKind", out var popupKind) && popupKind.ValueKind == JsonValueKind.String ? popupKind.GetString() ?? "" : "";
+			bool cardListBlockingGuide = startupPending && popupId != 0 && startupPopupKind == "CardListPopup";
 			DateTimeOffset value2;
 			DateTimeOffset? lastProgress;
-			if (Bool(state.Data, "setRotationStartupPending") || (Bool(state.Data, "isReturningPlayer") && (Bool(state.Data, "returningStartupPending") || (_returningInProgress && !Bool(state.Data, "ready") && !StartScreenVisible))))
+			if (!cardListBlockingGuide && (Bool(state.Data, "setRotationStartupPending") || (Bool(state.Data, "isReturningPlayer") && (Bool(state.Data, "returningStartupPending") || (_returningInProgress && !Bool(state.Data, "ready") && !StartScreenVisible)))))
 			{
 				if (!_returningInProgress)
 				{
@@ -107,7 +133,7 @@ public sealed class MainMenuStartupCoordinator
 					log(Bool(state.Data, "isReturningPlayer") ? "游戏已确认回归账号，先完成回归动画与弹窗，再准备主界面" : "检测到学徒毕业后的标准模式引导，先完成引导，再准备主界面");
 					ResetReadiness();
 				}
-				string text = state.Data.GetProperty("returningStage").GetString() ?? "";
+				string text = state.Data.TryGetProperty("returningStage", out var stage) && stage.ValueKind == JsonValueKind.String ? stage.GetString() ?? "" : "";
 				if (text != _returningStage)
 				{
 					_returningStage = text;
@@ -126,15 +152,11 @@ public sealed class MainMenuStartupCoordinator
 					Status = "主界面奖励收尾超时请求恢复";
 					return true;
 				}
-				_stableSince.GetValueOrDefault();
-				if (!_stableSince.HasValue)
-				{
-					_stableSince = now;
-				}
+				EnsureStabilityWait(now);
 				Status = "启动引导：等待动画与弹窗稳定";
 				value2 = now;
 				lastProgress = _stableSince;
-				if (value2 - lastProgress < TimeSpan.FromSeconds(8.0))
+				if (value2 - lastProgress < _stabilityWait)
 				{
 					return true;
 				}
@@ -155,7 +177,7 @@ public sealed class MainMenuStartupCoordinator
 				{
 					_dismissed++;
 					_failures = 0;
-					string text2 = (bridgeResponse.Data.TryGetProperty("kind", out var value3) ? value3.GetString() : "启动提示");
+					string text2 = (bridgeResponse.Data.ValueKind == JsonValueKind.Object && bridgeResponse.Data.TryGetProperty("kind", out var value3) && value3.ValueKind == JsonValueKind.String ? value3.GetString() : "启动提示");
 					log("启动引导：已推进" + text2 + "，等待后续动画或奖励");
 				}
 				_nextAction = _time.GetUtcNow().AddSeconds(3.0);
@@ -172,7 +194,7 @@ public sealed class MainMenuStartupCoordinator
 					log("回归引导已结束，已回到正常主界面，继续奖励收尾和脚本自动化");
 				}
 			}
-			if (Bool(state.Data, "startupPending"))
+			if (startupPending)
 			{
 				StartScreenVisible = false;
 				_lastProgress.GetValueOrDefault();
@@ -187,26 +209,16 @@ public sealed class MainMenuStartupCoordinator
 					Status = "主界面奖励收尾超时请求恢复";
 					return true;
 				}
-				int popupId = Int(state.Data, "startupPopupId");
-				if (popupId != _startupPopupId)
-				{
-					ResetReadiness();
-					_startupPopupId = popupId;
-				}
-				_stableSince.GetValueOrDefault();
-				if (!_stableSince.HasValue)
-				{
-					_stableSince = now;
-				}
+				EnsureStabilityWait(now);
 				if (!_stableLogged)
 				{
-					log((popupId == 0) ? "等待登录与开门流程稳定，8 秒后检查已知提示和奖励弹窗" : ("已识别启动后的弹窗（" + state.Data.GetProperty("startupPopupKind").GetString() + "），开始按钮已退出，等待 8 秒后收尾"));
+					log((popupId == 0) ? ("等待登录与开门流程稳定，" + StabilitySeconds + " 秒后检查已知提示和奖励弹窗") : $"已识别启动后的弹窗（{startupPopupKind}），开始按钮已退出，等待 {StabilitySeconds} 秒后收尾");
 					_stableLogged = true;
 				}
-				Status = "等待启动奖励或任务弹窗稳定（8秒）";
+				Status = "等待启动奖励或任务弹窗稳定（" + StabilitySeconds + "秒）";
 				value2 = now;
 				lastProgress = _stableSince;
-				if (value2 - lastProgress < TimeSpan.FromSeconds(8.0))
+				if (value2 - lastProgress < _stabilityWait)
 				{
 					return true;
 				}
@@ -228,7 +240,7 @@ public sealed class MainMenuStartupCoordinator
 					_dismissed++;
 					_lastProgress = now;
 					_failures = 0;
-					string text3 = ((bridgeResponse2.Data.TryGetProperty("kind", out var value4) && value4.ValueKind == JsonValueKind.String) ? value4.GetString() : state.Data.GetProperty("startupPopupKind").GetString());
+					string text3 = ((bridgeResponse2.Data.ValueKind == JsonValueKind.Object && bridgeResponse2.Data.TryGetProperty("kind", out var value4) && value4.ValueKind == JsonValueKind.String) ? value4.GetString() : startupPopupKind);
 					log("已关闭启动弹窗（" + text3 + "），等待主界面继续加载");
 					ResetReadiness();
 					_nextAction = _time.GetUtcNow().AddSeconds(2.0);
@@ -238,11 +250,6 @@ public sealed class MainMenuStartupCoordinator
 					_nextAction = _time.GetUtcNow().AddSeconds(3.0);
 				}
 				return true;
-			}
-			if (_startupPopupId != 0)
-			{
-				ResetReadiness();
-				_startupPopupId = 0;
 			}
 			if (Bool(state.Data, "startScreen"))
 			{
@@ -276,21 +283,17 @@ public sealed class MainMenuStartupCoordinator
 				Status = "等待主界面动画稳定";
 				return true;
 			}
-			_stableSince.GetValueOrDefault();
-			if (!_stableSince.HasValue)
-			{
-				_stableSince = now;
-			}
+			EnsureStabilityWait(now);
 			value2 = now;
 			lastProgress = _stableSince;
-			if (value2 - lastProgress < TimeSpan.FromSeconds(8.0))
+			if (value2 - lastProgress < _stabilityWait)
 			{
 				if (!_stableLogged)
 				{
-					log("主界面已就绪，等待 8 秒让开门动画和登录奖励弹窗稳定");
+					log("主界面已就绪，等待 " + StabilitySeconds + " 秒让开门动画和登录奖励弹窗稳定");
 					_stableLogged = true;
 				}
-				Status = "等待主界面动画稳定（8秒）";
+				Status = "等待主界面动画稳定（" + StabilitySeconds + "秒）";
 				return true;
 			}
 			if (!_mainMenuStableHandled)
@@ -311,7 +314,7 @@ public sealed class MainMenuStartupCoordinator
 				BridgeResponse bridgeResponse3 = await _send(command, new
 				{
 					requireMainMenuReady = true,
-					includeEndOfGameXp = false
+					includeEndOfGameXp = IncludeEndOfGameXp
 				}, token);
 				if (!bridgeResponse3.Ok)
 				{
@@ -331,7 +334,7 @@ public sealed class MainMenuStartupCoordinator
 					{
 						_dismissed++;
 						_lastProgress = now;
-						string text4 = (bridgeResponse3.Data.TryGetProperty("kind", out var value5) ? value5.GetString() : command);
+						string text4 = (bridgeResponse3.Data.ValueKind == JsonValueKind.Object && bridgeResponse3.Data.TryGetProperty("kind", out var value5) && value5.ValueKind == JsonValueKind.String ? value5.GetString() : command);
 						log("已关闭主界面弹窗（" + text4 + "），等待 2 秒后复核后续奖励");
 					}
 					return true;
@@ -418,7 +421,7 @@ public sealed class MainMenuStartupCoordinator
 		{
 			throw;
 		}
-		catch (Exception ex3)
+		catch (Exception ex3) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex3))
 		{
 			return Failed(log, ex3.Message);
 		}
@@ -433,6 +436,25 @@ public sealed class MainMenuStartupCoordinator
 		return true;
 	}
 
+	private void EnsureStabilityWait(DateTimeOffset now)
+	{
+		if (!_stableSince.HasValue)
+		{
+			_stabilityWait = GetStabilityWait(_nextStabilitySample(), _studioEnabled());
+			_stableSince = now;
+		}
+	}
+
+	internal static TimeSpan GetStabilityWait(double sample, bool studioEnabled)
+	{
+		if (!double.IsFinite(sample))
+		{
+			sample = 0.5;
+		}
+		double num = (studioEnabled ? 6.5 : 4.5);
+		return TimeSpan.FromSeconds(num + (8.5 - num) * Math.Clamp(sample, 0.0, 1.0));
+	}
+
 	private void ResetReadiness()
 	{
 		_stableSince = (_quietSince = null);
@@ -441,7 +463,7 @@ public sealed class MainMenuStartupCoordinator
 
 	private static bool Bool(JsonElement data, string name)
 	{
-		if (data.TryGetProperty(name, out var value))
+		if (data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var value))
 		{
 			return value.ValueKind == JsonValueKind.True;
 		}
@@ -450,7 +472,7 @@ public sealed class MainMenuStartupCoordinator
 
 	private static int Int(JsonElement data, string name)
 	{
-		if (!data.TryGetProperty(name, out var value) || !value.TryGetInt32(out var value2))
+		if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var value2))
 		{
 			return 0;
 		}

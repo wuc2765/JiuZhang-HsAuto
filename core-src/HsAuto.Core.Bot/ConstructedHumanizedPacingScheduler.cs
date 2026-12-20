@@ -97,14 +97,14 @@ internal sealed class ConstructedHumanizedPacingScheduler
 		return HumanizedPendingCheck.Waiting(_pending.Decision, _pending.DelayMs, _pending.ExecuteNotBefore - utcNow);
 	}
 
-	public HumanizedPacingSchedule? TrySchedule(ConstructedGameState state, ConstructedDecisionEnvelope decision, bool enabled, bool enableRapidRepeatedSpells = false)
+	public HumanizedPacingSchedule? TrySchedule(ConstructedGameState state, ConstructedDecisionEnvelope decision, bool enabled, bool enableRapidRepeatedSpells = false, TimeSpan decisionTime = default(TimeSpan))
 	{
 		if (!enabled || decision.DryRun || (object)_pending != null || IsRopeActive(state))
 		{
 			return null;
 		}
-		ConstructedAction constructedAction = decision.Actions.FirstOrDefault(IsPaceableAction);
-		bool flag = (object)constructedAction == null;
+		ConstructedAction constructedAction = decision.Actions.FirstOrDefault((ConstructedAction a) => (uint)a.Type > 2u);
+		bool flag = (object)constructedAction == null || !IsPaceableAction(constructedAction);
 		if (!flag)
 		{
 			ConstructedPhase phase = state.Phase;
@@ -128,12 +128,36 @@ internal sealed class ConstructedHumanizedPacingScheduler
 			num = 80;
 			num2 = 190;
 		}
-		string turnKey = BuildTurnKey(state);
 		HumanizedActionCategory humanizedActionCategory = (flag3 ? HumanizedActionCategory.FollowUpAction : GetCategory(state, constructedAction));
-		int num3 = Math.Clamp((_nextDelayMs == null) ? _delayModel.NextDelayMs(humanizedActionCategory, turnKey, num, num2, !flag3 && humanizedActionCategory != HumanizedActionCategory.Accelerated) : _nextDelayMs(num, num2), num, num2);
+		double delayShift = GetDelayShift(state, humanizedActionCategory, decisionTime);
+		int num3 = Math.Clamp((_nextDelayMs == null) ? _delayModel.NextDelayMs(humanizedActionCategory, _trackedTurnKey, num, num2, !flag3 && humanizedActionCategory != HumanizedActionCategory.Accelerated && delayShift >= 0.0, delayShift) : _nextDelayMs(num, num2), num, num2);
 		DateTimeOffset utcNow = _timeProvider.GetUtcNow();
 		_pending = new PendingAction(BuildContextKey(state), decision, utcNow.AddMilliseconds(num3), num3);
 		return new HumanizedPacingSchedule(constructedAction, num3);
+	}
+
+	private double GetDelayShift(ConstructedGameState state, HumanizedActionCategory category, TimeSpan decisionTime)
+	{
+		if (category == HumanizedActionCategory.FollowUpAction || category == HumanizedActionCategory.Accelerated)
+		{
+			return 0.0;
+		}
+		int count = state.CurrentPlayableActions.Count;
+		int num = Math.Max(state.DiscoverOptions.Count, state.ChoiceOptions.Count);
+		double num2 = category switch
+		{
+			HumanizedActionCategory.FirstAction => (count >= 4) ? 0.65 : 0.15,
+			HumanizedActionCategory.OrdinaryAction => -0.2 * (double)Math.Min(_successfulActionCount, 4),
+			HumanizedActionCategory.Choice => (num >= 3) ? 0.45 : ((num == 1) ? (-0.65) : 0.0),
+			HumanizedActionCategory.EndTurn => (state.ManaAvailable == 0 || count == 1) ? (-0.7) : 0.0,
+			_ => 0.0,
+		};
+		double num3 = Math.Clamp(decisionTime.TotalSeconds - 0.25, 0.0, 1.5);
+		if (_successfulActionCount >= 12 || _timeProvider.GetUtcNow() - _trackedTurnStartedAt >= AcceleratedTurnAge)
+		{
+			return -1.5;
+		}
+		return num2 - num3;
 	}
 
 	public void RecordSuccessfulAction(ConstructedGameState state, ConstructedAction action, bool enableRapidRepeatedSpells = false)
@@ -196,15 +220,16 @@ internal sealed class ConstructedHumanizedPacingScheduler
 	internal static string BuildContextKey(ConstructedGameState state)
 	{
 		state.Tags.TryGetValue("unity.optionsPacketId", out string value);
+		state.Tags.TryGetValue("unity.targetChoiceId", out string value2);
 		ConstructedPhase phase = state.Phase;
 		bool flag = (uint)(phase - 5) <= 1u;
-		string text = (flag ? string.Join(",", (from option in state.DiscoverOptions.Concat(state.ChoiceOptions)
-			select option.EntityId).OrderBy((string entityId) => entityId, StringComparer.OrdinalIgnoreCase)) : "");
+		string text = (flag ? string.Join(",", from option in state.DiscoverOptions.Concat(state.ChoiceOptions)
+			select option.EntityId) : "");
 		string text2 = ((state.Phase == ConstructedPhase.LocalTurn) ? string.Join(",", from card in state.Hand
 			select card.EntityId into entityId
 			where !string.IsNullOrWhiteSpace(entityId)
 			select entityId) : "");
-		return string.Join("|", state.MatchId, state.Turn.ToString(CultureInfo.InvariantCulture), state.Phase, value ?? "0", text, text2);
+		return string.Join("|", state.MatchId, state.Turn.ToString(CultureInfo.InvariantCulture), state.Phase, value ?? "0", value2 ?? "0", text, text2);
 	}
 
 	private static bool IsPaceableAction(ConstructedAction action)

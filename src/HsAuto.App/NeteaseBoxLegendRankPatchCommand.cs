@@ -13,7 +13,7 @@ internal static class NeteaseBoxLegendRankPatchCommand
 {
 	private sealed record PatchCommandEnvelope(bool Success, bool RequestedEnabled, NeteaseBoxLegendRankPatchResult? Result, string Error);
 
-	private sealed record PatchCommandAuthorization(bool RequestedEnabled, DateTime ExpiresAtUtc, string Nonce);
+	private sealed record PatchCommandAuthorization(bool RequestedEnabled, DateTime ExpiresAtUtc, string Nonce, string? InstallationDirectory = null, bool RequireOriginal = false);
 
 	private const string CommandArgument = "--netease-box-legend-rank-patch";
 
@@ -49,8 +49,8 @@ internal static class NeteaseBoxLegendRankPatchCommand
 		{
 			try
 			{
-				ValidateAndConsumeAuthorization(ReadArgumentValue(args, "--authorization-file"), flag);
-				NeteaseBoxLegendRankPatchResult result = NeteaseBoxLegendRankPatch.ApplyAndRestart(flag);
+				PatchCommandAuthorization patchCommandAuthorization = ValidateAndConsumeAuthorization(ReadArgumentValue(args, "--authorization-file"), flag);
+				NeteaseBoxLegendRankPatchResult result = NeteaseBoxLegendRankPatch.ApplyAndRestart(flag, patchCommandAuthorization.InstallationDirectory, patchCommandAuthorization.RequireOriginal);
 				envelope = new PatchCommandEnvelope(Success: true, flag, result, "");
 			}
 			catch (Exception ex)
@@ -73,7 +73,7 @@ internal static class NeteaseBoxLegendRankPatchCommand
 		return true;
 	}
 
-	public static async Task<NeteaseBoxLegendRankPatchResult> RunElevatedAsync(bool enabled)
+	public static async Task<NeteaseBoxLegendRankPatchResult> RunElevatedAsync(bool enabled, string? installationDirectory = null, bool requireOriginal = false)
 	{
 		string packageDataPath = ApplicationStoragePaths.GetPackageDataPath("runtime", "box-rank-patch");
 		Directory.CreateDirectory(packageDataPath);
@@ -81,7 +81,7 @@ internal static class NeteaseBoxLegendRankPatchCommand
 		string authorizationPath = Path.Combine(packageDataPath, $"authorization-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
 		try
 		{
-			PatchCommandAuthorization value = new PatchCommandAuthorization(enabled, DateTime.UtcNow.AddMinutes(2.0), Guid.NewGuid().ToString("N"));
+			PatchCommandAuthorization value = new PatchCommandAuthorization(enabled, DateTime.UtcNow.AddMinutes(2.0), Guid.NewGuid().ToString("N"), installationDirectory, requireOriginal);
 			await File.WriteAllTextAsync(authorizationPath, JsonSerializer.Serialize(value, ResultJsonOptions));
 			string text = Path.Combine(AppContext.BaseDirectory, "HsAuto.exe");
 			string text2 = (File.Exists(text) ? text : Environment.ProcessPath);
@@ -146,7 +146,7 @@ internal static class NeteaseBoxLegendRankPatchCommand
 		}
 	}
 
-	private static void ValidateAndConsumeAuthorization(string? authorizationPath, bool requestedEnabled)
+	private static PatchCommandAuthorization ValidateAndConsumeAuthorization(string? authorizationPath, bool requestedEnabled)
 	{
 		if (string.IsNullOrWhiteSpace(authorizationPath))
 		{
@@ -171,6 +171,7 @@ internal static class NeteaseBoxLegendRankPatchCommand
 		{
 			throw new UnauthorizedAccessException("补丁命令一次性授权已失效。");
 		}
+		return patchCommandAuthorization;
 	}
 
 	private static string? ReadArgumentValue(string[] args, string name)

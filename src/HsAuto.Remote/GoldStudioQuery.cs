@@ -19,4 +19,6 @@ public sealed class GoldStudioQuery
 	public string TimeField { get; set; } = "claimed";
 
 	public string Format { get; set; } = "txt";
+
+	public bool SimpleExport { get; set; }
 }

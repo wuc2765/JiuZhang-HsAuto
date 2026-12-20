@@ -61,6 +61,8 @@ public sealed class AccountProgressCacheStore
 
 		public long? CardPackCount { get; set; }
 
+		public ExpansionCollectionProgress? ExpansionCollection { get; set; }
+
 		public bool? UndergroundArenaUnlocked { get; set; }
 
 		public HearthstoneConstructedRankSnapshot? StandardRank { get; set; }
@@ -167,6 +169,21 @@ public sealed class AccountProgressCacheStore
 				WriteDocument(document);
 			}
 			return ToSummary(accountProgressCacheEntry);
+		}
+	}
+
+	public AccountProgressSummary SaveExpansionCollection(string accountId, ExpansionCollectionProgress progress)
+	{
+		lock (_sync)
+		{
+			AccountProgressCacheDocument document = ReadDocument();
+			AccountProgressCacheEntry orCreateEntry = GetOrCreateEntry(document, accountId, DateTimeOffset.Now);
+			if (orCreateEntry.ExpansionCollection == null || orCreateEntry.ExpansionCollection.UpdatedAtUtc < progress.UpdatedAtUtc)
+			{
+				orCreateEntry.ExpansionCollection = progress;
+				WriteDocument(document);
+			}
+			return ToSummary(orCreateEntry);
 		}
 	}
 
@@ -538,7 +555,7 @@ public sealed class AccountProgressCacheStore
 					Directory.CreateDirectory(Path.GetDirectoryName(_path));
 					File.Copy(_path + ".bak", _path, overwrite: true);
 				}
-				catch
+				catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 				{
 				}
 			}
@@ -575,7 +592,7 @@ public sealed class AccountProgressCacheStore
 			IL_003b:
 			return (AccountProgressCacheDocument?)result;
 		}
-		catch
+		catch (Exception ex) when (!(ex is OperationCanceledException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			return null;
 		}
@@ -616,7 +633,7 @@ public sealed class AccountProgressCacheStore
 			{
 				File.Copy(_path, _path + ".bak", overwrite: true);
 			}
-			catch
+			catch (Exception ex) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 			{
 			}
 		}
@@ -666,6 +683,7 @@ public sealed class AccountProgressCacheStore
 			ArenaTicketsAvailable = entry.ArenaTicketsAvailable,
 			ArenaTickets = entry.ArenaTickets,
 			CardPackCount = entry.CardPackCount,
+			ExpansionCollection = entry.ExpansionCollection,
 			UndergroundArenaUnlocked = entry.UndergroundArenaUnlocked,
 			StandardRank = (entry.StandardRank ?? HearthstoneConstructedRankSnapshot.Unavailable("Standard")),
 			WildRank = (entry.WildRank ?? HearthstoneConstructedRankSnapshot.Unavailable("Wild")),

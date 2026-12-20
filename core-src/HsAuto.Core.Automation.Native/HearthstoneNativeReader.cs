@@ -20,6 +20,8 @@ internal sealed class HearthstoneNativeReader : IDisposable
 
 	private readonly Dictionary<string, ulong> _battlegroundsCardRecords = new Dictionary<string, ulong>(StringComparer.Ordinal);
 
+	internal const string LogSessionChanged = "Native logging session changed during copy.";
+
 	private readonly RemoteMonoRuntime _mono;
 
 	private ulong _game;

@@ -16,7 +16,20 @@ internal static class RuntimeImageLauncher
 
 	private const string CleanupWatcherArgument = "--hsauto-cleanup-runtime-image";
 
+	internal static string WindowTitle { get; } = CreateWindowTitle();
+
 	internal static string CanonicalExecutablePath => Path.Combine(AppContext.BaseDirectory, "HsAuto.exe");
+
+	internal static string CreateWindowTitle(string? processPath = null)
+	{
+		string? fileName = Path.GetFileName(processPath ?? Environment.ProcessPath);
+		string text = Path.GetFileNameWithoutExtension(fileName) ?? "";
+		if (!RandomizedRuntimeImage.IsRuntimeImageFileName(fileName) || !text.Any(char.IsAsciiDigit))
+		{
+			return RandomizedRuntimeImage.GenerateCode();
+		}
+		return text;
+	}
 
 	internal static RuntimeImageLaunchPreparation Prepare(string[] args)
 	{

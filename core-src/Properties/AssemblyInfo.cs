@@ -13,4 +13,5 @@ using System.Runtime.Versioning;
 [assembly: InternalsVisibleTo("HsAuto.Core.Tests")]
 [assembly: InternalsVisibleTo("HsAuto.MockClient")]
 [assembly: InternalsVisibleTo("HsAuto.UiSmoke")]
+[assembly: InternalsVisibleTo("HsAuto.Tests")]
 [assembly: AssemblyVersion("1.0.0.0")]

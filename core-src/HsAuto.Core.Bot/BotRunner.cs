@@ -70,6 +70,8 @@ public sealed class BotRunner
 
 	private bool _autoClaimRewardTrackEnabled;
 
+	private bool _autoContinueJourneyEnabled;
+
 	private MatchmakingActivityState _matchmakingActivityState;
 
 	public Func<CancellationToken, Task>? MainMenuStable { get; set; }
@@ -95,6 +97,11 @@ public sealed class BotRunner
 	public event Action<int, int>? ScoreControlTargetAdjusted;
 
 	public event Action<UnityBridgeCallTiming>? BridgeCallCompleted;
+
+	public void SetAutoContinueJourneyEnabled(bool enabled)
+	{
+		Volatile.Write(ref _autoContinueJourneyEnabled, enabled);
+	}
 
 	public void SetAutoClaimRewardTrackEnabled(bool enabled)
 	{
@@ -138,6 +145,7 @@ public sealed class BotRunner
 		_isActiveGameplay = false;
 		_clientNavigator = null;
 		SetAutoClaimAchievementsEnabled(settings.AutoClaimAchievements);
+		SetAutoContinueJourneyEnabled(settings.AutoContinueJourney);
 		SetAutoClaimRewardTrackEnabled(settings.AutoClaimRewardTrack);
 		_matchmakingActivityState = MatchmakingActivityState.NotMatching;
 		IBattlegroundsStrategy activeStrategy = strategy;
@@ -150,8 +158,8 @@ public sealed class BotRunner
 		using (SharedMemoryGameBridge bridge = new SharedMemoryGameBridge(settings.ChannelPrefix))
 		{
 			UnityBridgeClient unityClient = (settings.UseUnityBridgeState ? new UnityBridgeClient(settings.UnityBridgePipeName) : null);
-			UnityBridgeGameStateReader unityStateReader = (settings.UseUnityBridgeState ? new UnityBridgeGameStateReader(unityClient, false, settings.EnableBattlegroundsTopFourConcede, strategy is HeuristicBattlegroundsDuosStrategy) : null);
-			clientNavigator = ((settings.UseUnityBridgeState && settings.ExecuteExternalAutomation && settings.AutoNavigateToBattlegrounds && unityClient != null) ? new HearthstoneClientNavigator(unityClient, (settings.UnityBridgeProcessId > 0) ? new int?(settings.UnityBridgeProcessId) : ((int?)null), settings.EnableReconnectDiagnostics, settings.AutoClaimRewardTrack, TimeSpan.FromMinutes(Math.Clamp(settings.MatchmakingTimeoutMinutes, 1, 60)), IsMainlandRegion(settings.HearthstoneRegion), null, false)
+			UnityBridgeGameStateReader unityStateReader = (settings.UseUnityBridgeState ? new UnityBridgeGameStateReader(unityClient, strategy is NeteaseDirectBattlegroundsStrategy, settings.EnableBattlegroundsTopFourConcede, strategy is HeuristicBattlegroundsDuosStrategy) : null);
+			clientNavigator = ((settings.UseUnityBridgeState && settings.ExecuteExternalAutomation && settings.AutoNavigateToBattlegrounds && unityClient != null) ? new HearthstoneClientNavigator(unityClient, (settings.UnityBridgeProcessId > 0) ? new int?(settings.UnityBridgeProcessId) : ((int?)null), settings.EnableReconnectDiagnostics, settings.AutoClaimRewardTrack, TimeSpan.FromMinutes(Math.Clamp(settings.MatchmakingTimeoutMinutes, 1, 60)), IsMainlandRegion(settings.HearthstoneRegion), null, strategy is NeteaseDirectBattlegroundsStrategy)
 			{
 				BattlegroundsDuosEnabled = ScriptRunMode.IsBattlegroundsDuos(settings.RunMode)
 			} : null);
@@ -214,6 +222,7 @@ public sealed class BotRunner
 				clientNavigator.BeforeMatchStartCheck = beforeMatchStartCheck;
 				clientNavigator.BeforeQueuePreparationCheck = beforeQueuePreparationCheck;
 				clientNavigator.AutoClaimAchievementsEnabled = () => Volatile.Read(in _autoClaimAchievementsEnabled);
+				clientNavigator.AutoContinueJourneyEnabled = () => Volatile.Read(in _autoContinueJourneyEnabled);
 				clientNavigator.AutoClaimRewardTrackEnabled = () => Volatile.Read(in _autoClaimRewardTrackEnabled);
 				if (settings.EnableReconnectDiagnostics)
 				{
@@ -269,7 +278,7 @@ public sealed class BotRunner
 				{
 					await initializableBattlegroundsStrategy.InitializeAsync(new BattlegroundsStrategyRuntimeContext(settings.UnityBridgeProcessId, settings.UnityBridgePipeName), cancellationToken);
 				}
-				catch (Exception ex) when (!(ex is OperationCanceledException))
+				catch (Exception ex) when (!(ex is OperationCanceledException) && !MemoryFailure.Is(ex))
 				{
 					string text = activeStrategy.Name + " 初始化失败：" + ex.Message;
 					LogMessage(text);
@@ -286,7 +295,7 @@ public sealed class BotRunner
 					accelerationConfigured = bridgeResponse.Ok;
 					LogMessage(bridgeResponse.Ok ? $"战棋加速配置：快速战斗={(settings.EnableBattlegroundsQuickCombat ? "开" : "关")}，齿轮={(settings.EnableBattlegroundsTimeGear ? $"{settings.BattlegroundsTimeGearMultiplier:0.0}x" : "关")}。" : ("战棋加速配置未生效：" + bridgeResponse.Error));
 				}
-				catch (Exception ex2) when (!(ex2 is OperationCanceledException))
+				catch (Exception ex2) when (!(ex2 is OperationCanceledException) && !MemoryFailure.Is(ex2))
 				{
 					LogMessage("战棋加速配置失败，继续使用正常速度：" + ex2.Message);
 				}
@@ -331,7 +340,7 @@ public sealed class BotRunner
 							accelerationConfigured |= bridgeResponse2.Ok;
 							LogMessage(bridgeResponse2.Ok ? $"战棋加速已实时应用：快速战斗={(pendingAcceleration.QuickCombatEnabled ? "开" : "关")}，齿轮={(pendingAcceleration.TimeGearEnabled ? $"{pendingAcceleration.Multiplier:0.0}x" : "关")}。" : ("战棋加速实时应用失败：" + bridgeResponse2.Error));
 						}
-						catch (Exception ex3) when (!(ex3 is OperationCanceledException))
+						catch (Exception ex3) when (!(ex3 is OperationCanceledException) && !MemoryFailure.Is(ex3))
 						{
 							LogMessage("战棋加速实时应用失败：" + ex3.Message);
 						}
@@ -389,7 +398,7 @@ public sealed class BotRunner
 									LogMessage("启动接管检测到已在对局中，已跳过全部大厅导航查找。");
 								}
 							}
-							catch (Exception ex4) when (!(ex4 is OperationCanceledException))
+							catch (Exception ex4) when (!(ex4 is OperationCanceledException) && !MemoryFailure.Is(ex4))
 							{
 								LogMessage("启动对局轻量探测不可用，继续常规导航：" + ex4.Message);
 							}
@@ -436,7 +445,7 @@ public sealed class BotRunner
 									continue;
 								}
 							}
-							catch (Exception ex6) when (!(ex6 is OperationCanceledException))
+							catch (Exception ex6) when (!(ex6 is OperationCanceledException) && !MemoryFailure.Is(ex6))
 							{
 								LogMessage("客户端导航失败：" + ex6.Message);
 							}
@@ -467,7 +476,7 @@ public sealed class BotRunner
 									pendingInitialPulseRead = null;
 									directPulseRetryAt = DateTimeOffset.MinValue;
 								}
-								catch (Exception ex7) when (!(ex7 is OperationCanceledException))
+								catch (Exception ex7) when (!(ex7 is OperationCanceledException) && !MemoryFailure.Is(ex7))
 								{
 									directPulseRetryAt = DateTimeOffset.UtcNow.Add(DirectStrategyPulseRetryDelay);
 									LogMessage(activeStrategy.Name + " 轻量脉冲暂时不可用，5 秒后重试；当前仅回退一次完整局面读取：" + ex7.Message);
@@ -509,7 +518,7 @@ public sealed class BotRunner
 								}
 							}
 						}
-						catch (Exception ex8) when (!(ex8 is OperationCanceledException))
+						catch (Exception ex8) when (!(ex8 is OperationCanceledException) && !MemoryFailure.Is(ex8))
 						{
 							LogMessage("UnityBridge 局面读取失败：" + ex8.Message);
 							PublishSnapshot(startedAt, lastStateSequence, null, null, "等待 UnityBridge");
@@ -655,7 +664,7 @@ public sealed class BotRunner
 											since = completedGame.StartedAt.ToUnixTimeMilliseconds()
 										}, 15000, CancellationToken.None);
 									}
-									catch (Exception ex9)
+									catch (Exception ex9) when (!MemoryFailure.Is(ex9))
 									{
 										LogMessage("本局经验等待结算补充：" + ex9.Message);
 									}
@@ -692,7 +701,7 @@ public sealed class BotRunner
 										return;
 									}
 								}
-								catch (Exception ex10) when (!(ex10 is OperationCanceledException))
+								catch (Exception ex10) when (!(ex10 is OperationCanceledException) && !MemoryFailure.Is(ex10))
 								{
 									LogMessage("酒馆赛后运行限制检查失败，本次继续运行：" + ex10.Message);
 								}
@@ -852,7 +861,7 @@ public sealed class BotRunner
 						{
 							BattlegroundsGameState completedState = state;
 							IReadOnlyList<BotAction> actions = await DecideActionsAsync(state);
-							flag2 = false;
+							flag2 = ((activeStrategy is NeteaseDirectBattlegroundsStrategy || activeStrategy is NeteaseNativeBattlegroundsStrategy || activeStrategy is NeteaseNativeBattlegroundsDuosStrategy) ? true : false);
 							readOnlyList2 = AttachLatestStateExecutionContext(completedState, actions, flag2);
 						}
 						readOnlyList = readOnlyList2;
@@ -1078,7 +1087,7 @@ public sealed class BotRunner
 								}
 							}
 						}
-						catch (Exception ex11) when (!(ex11 is OperationCanceledException))
+						catch (Exception ex11) when (!(ex11 is OperationCanceledException) && !MemoryFailure.Is(ex11))
 						{
 							LogMessage("动作执行失败：" + ex11.Message);
 							if (decisionUsesTurnPlan)
@@ -1104,7 +1113,7 @@ public sealed class BotRunner
 							multiplier = 1.0m
 						}, 3000, CancellationToken.None);
 					}
-					catch (Exception ex12)
+					catch (Exception ex12) when (!MemoryFailure.Is(ex12))
 					{
 						LogMessage("停止脚本时恢复正常战棋速度失败：" + ex12.Message);
 					}
@@ -1126,7 +1135,7 @@ public sealed class BotRunner
 				}
 				return readOnlyList3;
 			}
-			catch (Exception ex13) when (!(ex13 is OperationCanceledException))
+			catch (Exception ex13) when (!(ex13 is OperationCanceledException) && !MemoryFailure.Is(ex13))
 			{
 				if (activeStrategy is IExclusiveBattlegroundsStrategy)
 				{

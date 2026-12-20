@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -115,7 +116,7 @@ public sealed class ConstructedRunner
 		bool flag = strategy.Name == "NeteaseFileConstructed";
 		bool isNeteaseConstructedStrategy = flag || string.Equals(strategy.Name, "NeteaseNativeConstructed", StringComparison.OrdinalIgnoreCase) || string.Equals(strategy.Name, "NeteaseBoxConstructed", StringComparison.OrdinalIgnoreCase) || string.Equals(strategy.Name, "NeteaseDirectConstructed", StringComparison.OrdinalIgnoreCase);
 		bool isNeteaseBoxStrategy = isNeteaseConstructedStrategy | isArenaStrategy;
-		bool isNativeArenaStrategy = false;
+		bool isNativeArenaStrategy = strategy is NeteaseNativeArenaStrategy;
 		bool supportsStallProtection = isNeteaseConstructedStrategy | isNativeArenaStrategy;
 		bool isNeteaseDirectStrategy = (flag || string.Equals(strategy.Name, "NeteaseNativeConstructed", StringComparison.OrdinalIgnoreCase) || string.Equals(strategy.Name, "NeteaseDirectConstructed", StringComparison.OrdinalIgnoreCase) || string.Equals(strategy.Name, "NeteaseDirectArena", StringComparison.OrdinalIgnoreCase)) | isNativeArenaStrategy;
 		bool isBuiltInBasicStrategy = string.Equals(strategy.Name, "BuiltInConstructedBasic", StringComparison.OrdinalIgnoreCase);
@@ -146,8 +147,8 @@ public sealed class ConstructedRunner
 			unityBridgeClient2.MatchFileProcessId = botSettings.UnityBridgeProcessId;
 		}
 		UnityBridgeClient client = unityBridgeClient;
-		UnityBridgeConstructedGameStateReader reader = new UnityBridgeConstructedGameStateReader(client, constructedSettings.Format, null, isNeteaseConstructedStrategy | isNativeArenaStrategy, false);
-		unityClient.CaptureStateReadDetails = isNativeArenaStrategy && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HSAUTO_AI3_CAPTURE_DIRECTORY"));
+		UnityBridgeConstructedGameStateReader reader = new UnityBridgeConstructedGameStateReader(client, constructedSettings.Format, null, isNeteaseConstructedStrategy | isNativeArenaStrategy, strategy is NeteaseNativeConstructedStrategy);
+		unityClient.CaptureStateReadDetails = ((strategy is NeteaseNativeConstructedStrategy) | isNativeArenaStrategy) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HSAUTO_AI3_CAPTURE_DIRECTORY"));
 		IConstructedNavigator navigator = null;
 		bool flag2 = ((navigatorFactory != null) ? botSettings.AutoNavigateToArena : botSettings.AutoNavigateToConstructed);
 		if (botSettings.ExecuteExternalAutomation & flag2)
@@ -251,7 +252,7 @@ public sealed class ConstructedRunner
 				{
 					await initializableConstructedStrategy.InitializeAsync(new ConstructedStrategyRuntimeContext(botSettings.UnityBridgeProcessId, botSettings.UnityBridgePipeName), cancellationToken);
 				}
-				catch (Exception ex) when (!(ex is OperationCanceledException))
+				catch (Exception ex) when (!(ex is OperationCanceledException) && !MemoryFailure.Is(ex))
 				{
 					LogMessage("传统策略初始化失败：" + ex.Message);
 					PublishSnapshot(startedAt, -1L, "传统策略无法启动，脚本已停止");
@@ -269,6 +270,14 @@ public sealed class ConstructedRunner
 			}
 			unityClient.CallCompleted += (UnityBridgeCallTiming timing) =>
 			{
+				if (_isActiveGameplay && timing.StateBuildMs.HasValue && timing.Elapsed.TotalMilliseconds >= 150.0 && strategy is NeteaseNativeConstructedStrategy neteaseNativeConstructedStrategy)
+				{
+					neteaseNativeConstructedStrategy.RecordBridgeTiming(timing);
+				}
+				if (_isActiveGameplay && timing.StateBuildMs.HasValue && timing.Elapsed.TotalMilliseconds >= 150.0 && strategy is NeteaseNativeArenaStrategy neteaseNativeArenaStrategy)
+				{
+					neteaseNativeArenaStrategy.RecordBridgeTiming(timing);
+				}
 				BridgeCallCompleted?.Invoke(timing);
 				if (timing.Elapsed.TotalMilliseconds >= 150.0 || (!timing.Ok && !string.Equals(timing.Command, "ping", StringComparison.OrdinalIgnoreCase)))
 				{
@@ -316,7 +325,7 @@ public sealed class ConstructedRunner
 			}
 			LogMessage(constructedSettings.DryRun ? ((isArenaStrategy ? "竞技场" : "传统") + "演练已启用，仅输出动作，不实际操作。") : ((isArenaStrategy ? "竞技场" : "传统") + "动作执行已启用。"));
 			LogMessage(constructedSettings.AutoQueue ? "对局结束后会自动继续下一局。" : "对局结束后不会自动继续下一局。");
-			LogMessage(constructedSettings.EnableHumanizedAutomation ? "最强AI拟人已开启：传统最强AI、最强AI2.0及竞技场更强AI、更强AI2.0等待回合抽牌并使用安全动作节奏；换牌和攻击不延迟，烧绳立即放行。" : "最强AI拟人未生效：保持当前策略原动作执行路径。");
+			LogMessage(constructedSettings.EnableHumanizedAutomation ? "最强AI拟人已开启，按可选动作和已用决策时间调整节奏。换牌和攻击不增加思考等待，烧绳立即放行。" : "最强AI拟人未生效：保持当前策略原动作执行路径。");
 			if (isBuiltInBasicStrategy)
 			{
 				LogMessage($"传统基础已启用稳定随机节奏：思考层级固定为 1，仅做单步决策；动作后随机等待 {260}~{520}ms，结束回合等待 {180}~{360}ms，" + "烧绳时立即放行，且继续等待局面与客户端合法选项稳定后再执行下一步。");
@@ -438,7 +447,7 @@ public sealed class ConstructedRunner
 								LogMessage("启动接管检测到传统对战正在进行，已跳过全部菜单导航查找。");
 							}
 						}
-						catch (Exception ex2) when (!(ex2 is OperationCanceledException))
+						catch (Exception ex2) when (!(ex2 is OperationCanceledException) && !MemoryFailure.Is(ex2))
 						{
 							LogMessage("启动传统对局探测不可用，继续常规导航：" + ex2.Message);
 						}
@@ -518,7 +527,7 @@ public sealed class ConstructedRunner
 							FatalError?.Invoke(ex5.Message);
 							break;
 						}
-						catch (Exception ex6) when (!(ex6 is OperationCanceledException))
+						catch (Exception ex6) when (!(ex6 is OperationCanceledException) && !MemoryFailure.Is(ex6))
 						{
 							LogMessage("传统导航失败：" + ex6.Message);
 							goto IL_22ce;
@@ -539,7 +548,7 @@ public sealed class ConstructedRunner
 					observed = unityBridgeConstructedObservedState;
 					pendingInitialStateRead = null;
 				}
-				catch (Exception ex7) when (!(ex7 is OperationCanceledException))
+				catch (Exception ex7) when (!(ex7 is OperationCanceledException) && !MemoryFailure.Is(ex7))
 				{
 					LogMessage("传统局面读取失败：" + ex7.Message);
 					PublishSnapshot(startedAt, lastSequence, "等待传统局面");
@@ -1057,7 +1066,7 @@ public sealed class ConstructedRunner
 								continue;
 							}
 						}
-						catch (Exception ex8) when (!(ex8 is OperationCanceledException))
+						catch (Exception ex8) when (!(ex8 is OperationCanceledException) && !MemoryFailure.Is(ex8))
 						{
 							LogMessage("传统结算处理失败：" + ex8.Message);
 						}
@@ -1129,6 +1138,7 @@ public sealed class ConstructedRunner
 				}
 				bool hasActivePlan = planTracker.HasActivePlan;
 				string reason2 = "";
+				long decisionStarted = (humanizedPacingEnabled ? Stopwatch.GetTimestamp() : 0);
 				IReadOnlyList<ConstructedAction> readOnlyList2;
 				ConstructedAction action;
 				if ((object)resumedHumanizedDecision != null)
@@ -1187,10 +1197,17 @@ public sealed class ConstructedRunner
 						goto IL_4e65;
 						end_IL_4d36:;
 					}
-					catch (Exception ex9) when (!(ex9 is OperationCanceledException))
+					catch (Ai3OpeningLogRecoveryException ex9) when (!cancellationToken.IsCancellationRequested)
 					{
-						LogMessage("传统策略异常：" + ex9.Message + "，本轮等待。");
-						readOnlyList2 = new _003C_003Ez__ReadOnlySingleElementList<ConstructedAction>((supportsStallProtection && constructedSettings.EnableNeteaseStallConcedeProtection) ? NeteaseBoxConstructedStrategy.CreateStallWaitAction("传统最强AI策略异常，等待下一轮局面：" + ex9.Message, "Recommendation") : new ConstructedAction
+						LogMessage(ex9.Message);
+						PublishSnapshot(startedAt, lastSequence, ex9.Message);
+						await Task.Delay(constructedSettings.PollIntervalMs, cancellationToken);
+						continue;
+					}
+					catch (Exception ex10) when (!(ex10 is OperationCanceledException) && !MemoryFailure.Is(ex10))
+					{
+						LogMessage("传统策略异常：" + ex10.Message + "，本轮等待。");
+						readOnlyList2 = new _003C_003Ez__ReadOnlySingleElementList<ConstructedAction>((supportsStallProtection && constructedSettings.EnableNeteaseStallConcedeProtection) ? NeteaseBoxConstructedStrategy.CreateStallWaitAction("传统最强AI策略异常，等待下一轮局面：" + ex10.Message, "Recommendation") : new ConstructedAction
 						{
 							Type = ConstructedActionType.Wait,
 							Reason = "传统策略异常，等待下一轮局面"
@@ -1234,7 +1251,8 @@ public sealed class ConstructedRunner
 				}
 				if ((object)resumedHumanizedDecision == null)
 				{
-					HumanizedPacingSchedule humanizedPacingSchedule = humanizedPacing.TrySchedule(state, decision2, humanizedPacingEnabled, constructedSettings.EnableHumanizedVisuals);
+					TimeSpan decisionTime = humanizedPacingEnabled ? Stopwatch.GetElapsedTime(decisionStarted) : default(TimeSpan);
+					HumanizedPacingSchedule humanizedPacingSchedule = humanizedPacing.TrySchedule(state, decision2, humanizedPacingEnabled, constructedSettings.EnableHumanizedVisuals, decisionTime);
 					if ((object)humanizedPacingSchedule != null)
 					{
 						humanizedTelemetry.RecordScheduled(state.MatchId);
@@ -1361,7 +1379,7 @@ public sealed class ConstructedRunner
 							}
 						}
 					}
-					catch (Exception ex10) when (!(ex10 is OperationCanceledException))
+					catch (Exception ex10) when (!(ex10 is OperationCanceledException) && !MemoryFailure.Is(ex10))
 					{
 						humanizedPacing.RecordFailedAction();
 						if (!skipNavigationForInitialGameplay)
@@ -1392,7 +1410,7 @@ public sealed class ConstructedRunner
 			{
 				return await postGameRunLimitCheck(CancellationToken.None);
 			}
-			catch (Exception ex11) when (!(ex11 is OperationCanceledException))
+			catch (Exception ex11) when (!(ex11 is OperationCanceledException) && !MemoryFailure.Is(ex11))
 			{
 				LogMessage("传统赛后运行限制检查失败，本次继续运行：" + ex11.Message);
 				return null;
@@ -1462,7 +1480,7 @@ public sealed class ConstructedRunner
 						since = Math.Max(matchEpoch.MatchStartedAt.ToUnixTimeMilliseconds(), now3.AddSeconds(-20.0).ToUnixTimeMilliseconds())
 					}, 15000, CancellationToken.None).GetAwaiter().GetResult();
 				}
-				catch (Exception ex11)
+				catch (Exception ex11) when (!MemoryFailure.Is(ex11))
 				{
 					LogMessage("本局经验等待结算补充：" + ex11.Message);
 				}
@@ -1976,7 +1994,7 @@ public sealed class ConstructedRunner
 		{
 			constructedSettings = settingsProvider();
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (!MemoryFailure.Is(ex))
 		{
 			LogMessage("读取传统运行设置失败：" + ex.Message);
 			return currentSettings;

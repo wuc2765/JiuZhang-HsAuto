@@ -24,6 +24,8 @@ public sealed class QuestAutomationCoordinator
 
 	private volatile bool _enabled;
 
+	private volatile bool _keepFriendlyChallenge;
+
 	private bool _cycleComplete;
 
 	private DateTimeOffset _nextAvailabilityProbeAt = DateTimeOffset.MinValue;
@@ -32,7 +34,7 @@ public sealed class QuestAutomationCoordinator
 
 	public event Action<string>? Log;
 
-	public QuestAutomationCoordinator(string accountId, string pipeName, bool enabled)
+	public QuestAutomationCoordinator(string accountId, string pipeName, bool enabled, bool keepFriendlyChallenge = false)
 	{
 		if (string.IsNullOrWhiteSpace(accountId))
 		{
@@ -41,7 +43,22 @@ public sealed class QuestAutomationCoordinator
 		_accountId = accountId.Trim();
 		_client = new HearthstoneQuestClient(new UnityBridgeClient(pipeName));
 		_store = new QuestAutomationStateStore(_accountId);
+		_keepFriendlyChallenge = keepFriendlyChallenge;
 		_enabled = enabled;
+	}
+
+	public void SetKeepFriendlyChallenge(bool value)
+	{
+		_keepFriendlyChallenge = value;
+	}
+
+	internal static bool ShouldKeepQuest(int questId, bool keepFriendlyChallenge)
+	{
+		if (!keepFriendlyChallenge)
+		{
+			return false;
+		}
+		return (uint)(questId - 29) <= 1u || questId == 114 || (uint)(questId - 342) <= 1u;
 	}
 
 	public void SetEnabled(bool enabled)
@@ -104,7 +121,7 @@ public sealed class QuestAutomationCoordinator
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{
 		}
-		catch (Exception ex2)
+		catch (Exception ex2) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 		{
 			LogMessage("任务管理暂时失败：" + ex2.Message);
 		}
@@ -152,7 +169,7 @@ public sealed class QuestAutomationCoordinator
 						continue;
 					}
 					QuestAutomationTaskState candidate = (from task in state.Tasks
-						where task.Active && string.Equals(task.PoolType, poolType, StringComparison.OrdinalIgnoreCase) && !task.IsChainQuest && task.LastProgress == 0 && !task.EverHadProgress && task.GamesWithoutProgress >= 4
+						where task.Active && !ShouldKeepQuest(task.QuestId, _keepFriendlyChallenge) && string.Equals(task.PoolType, poolType, StringComparison.OrdinalIgnoreCase) && !task.IsChainQuest && task.LastProgress == 0 && !task.EverHadProgress && task.GamesWithoutProgress >= 4
 						orderby task.FirstSeenAtUtc, task.GamesWithoutProgress descending, task.QuestId
 						select task).FirstOrDefault();
 					if (candidate != null)
@@ -175,7 +192,7 @@ public sealed class QuestAutomationCoordinator
 
 	private async Task SubmitAndConfirmRerollAsync(QuestAutomationAccountState state, HearthstoneQuestSnapshot before, HearthstoneQuestInfo quest, QuestAutomationPoolState poolState, CancellationToken cancellationToken)
 	{
-		if (!_enabled)
+		if (!_enabled || ShouldKeepQuest(quest.QuestId, _keepFriendlyChallenge))
 		{
 			return;
 		}
@@ -185,7 +202,7 @@ public sealed class QuestAutomationCoordinator
 		poolState.PendingSinceUtc = DateTimeOffset.UtcNow;
 		_store.Save(state);
 		LogMessage($"任务连续 {GetTaskState(state, quest.QuestId)?.GamesWithoutProgress ?? 0} 局无进度，准备切换{FormatPoolType(quest.PoolType)}：{FormatQuest(quest)}。");
-		if (!_enabled)
+		if (!_enabled || ShouldKeepQuest(quest.QuestId, _keepFriendlyChallenge))
 		{
 			ClearPending(poolState);
 			_store.Save(state);
@@ -341,7 +358,7 @@ public sealed class QuestAutomationCoordinator
 	{
 		int value = Enumerable.Count(snapshot.Tasks, (HearthstoneQuestInfo task) => string.Equals(task.PoolType, "DAILY", StringComparison.OrdinalIgnoreCase));
 		int value2 = Enumerable.Count(snapshot.Tasks, (HearthstoneQuestInfo task) => string.Equals(task.PoolType, "WEEKLY", StringComparison.OrdinalIgnoreCase));
-		int value3 = Enumerable.Count(state.Tasks, (QuestAutomationTaskState task) => task.Active && !task.IsChainQuest && task.LastProgress == 0 && !task.EverHadProgress);
+		int value3 = Enumerable.Count(state.Tasks, (QuestAutomationTaskState task) => task.Active && !ShouldKeepQuest(task.QuestId, _keepFriendlyChallenge) && !task.IsChainQuest && task.LastProgress == 0 && !task.EverHadProgress);
 		LogMessage($"任务监控已就绪：每日 {value} 个，每周 {value2} 个，零进度候选 {value3} 个。");
 	}
 

@@ -59,6 +59,8 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 
 	private readonly HumanizedVisualTiming _timing = new HumanizedVisualTiming(Guid.NewGuid().GetHashCode());
 
+	private readonly HumanizedVisualPoints _points = new HumanizedVisualPoints(Guid.NewGuid().GetHashCode());
+
 	private readonly HumanizedVisualActionPolicy _actionPolicy = new HumanizedVisualActionPolicy();
 
 	private readonly RepeatedTargetSpellSequence _repeatedSpell = new RepeatedTargetSpellSequence();
@@ -146,6 +148,10 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 	private float _submittedAt;
 
 	private bool _arrowOwned;
+
+	private int _viewWidth;
+
+	private int _viewHeight;
 
 	private RemoteActionHandler _opponentActions;
 
@@ -260,6 +266,12 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 	private float _timerRemaining;
 
 	private int _timerState;
+
+	private TurnTimer _watchedTimer;
+
+	private GameEntity _timedOutGame;
+
+	private int _timedOutTurn;
 
 	private string _lastError = "";
 
@@ -402,16 +414,75 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 		return _availability == "ready";
 	}
 
-	private bool Urgent()
+	private static bool TraditionalMatch()
+	{
+		GameMgr gameMgr = GameMgr.Get();
+		if (gameMgr != null)
+		{
+			PegasusShared.GameType gameType = gameMgr.GetGameType();
+			if ((int)gameType == 2 || (uint)(gameType - 7) <= 1u)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private void ObserveTimerState(TurnTimerState state)
+	{
+		_timedOutGame = null;
+		if (state == TurnTimerState.TIMEOUT)
+		{
+			GameState gameState = GameState.Get();
+			if (gameState != null && gameState.IsFriendlySidePlayerTurn())
+			{
+				_timedOutGame = gameState.GetGameEntity();
+				_timedOutTurn = gameState.GetTurn();
+			}
+		}
+	}
+
+	private void WatchTimer(TurnTimer timer)
+	{
+		if (timer != _watchedTimer)
+		{
+			if (_watchedTimer != null)
+			{
+				_watchedTimer.OnStateChanged -= ObserveTimerState;
+			}
+			_watchedTimer = timer;
+			_timedOutGame = null;
+			if (timer != null)
+			{
+				timer.OnStateChanged += ObserveTimerState;
+			}
+		}
+	}
+
+	private bool Urgent(bool localTurn = true)
 	{
 		TurnTimer turnTimer = TurnTimer.Get();
+		WatchTimer(turnTimer);
 		if (turnTimer == null)
 		{
 			return false;
 		}
 		_timerRemaining = HumanizedVisualTiming.RemainingSeconds(turnTimer.ComputeCountdownRemainingSec());
-		_timerState = (int)turnTimer.GetCurrentTurnTimerState();
-		return HumanizedVisualTiming.IsUrgent(turnTimer.IsRopeActive(), turnTimer.GetCurrentTurnTimerState() == TurnTimerState.TIMEOUT, _timerRemaining);
+		TurnTimerState turnTimerState = turnTimer.GetCurrentTurnTimerState();
+		_timerState = (int)turnTimerState;
+		bool timedOut = turnTimerState == TurnTimerState.TIMEOUT;
+		bool rope = turnTimer.IsRopeActive();
+		bool urgent = HumanizedVisualTiming.IsUrgent(rope, timedOut, _timerRemaining);
+		if (!urgent || (localTurn && !timedOut) || !TraditionalMatch())
+		{
+			return urgent;
+		}
+		GameState gameState = GameState.Get();
+		if (gameState == null)
+		{
+			return urgent;
+		}
+		return HumanizedVisualTiming.IsLocalUrgency(localTurn, rope, timedOut, _timerRemaining, gameState.GetGameEntity(), gameState.GetTurn(), _timedOutGame, _timedOutTurn);
 	}
 
 	private static bool Visible(Card card)
@@ -459,6 +530,7 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 			if ((object)targetReticleManager == null || !targetReticleManager.IsActive())
 			{
 				_steps.Clear();
+				_timing.BeginMovementSequence();
 				if (discover)
 				{
 					ChoiceCardMgr choiceCardMgr = ChoiceCardMgr.Get();
@@ -519,21 +591,23 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 					_minionAttack = source.GetEntity().IsMinion();
 					GameState gameState = GameState.Get();
 					_rapidAttack = _minionAttack && _actionPolicy.IsConsecutiveMinionAttack(gameState.GetGameEntity(), gameState.GetTurn(), Time.realtimeSinceStartup);
-					double num2 = _timing.AttackMoveDuration(_rapidAttack);
-					double num3 = _timing.AttackAimDuration(_rapidAttack);
+					Vector3 sourcePoint = ScreenPoint(source, _minionAttack ? VisualContact.MinionAttack : VisualContact.HeroAttack);
+					Vector3 targetPoint = ScreenPoint(target);
+					double num2 = _timing.AttackMoveDuration(_rapidAttack, MovementDistance(CursorOrigin(), sourcePoint));
+					double num3 = _timing.AttackAimDuration(_rapidAttack, MovementDistance(sourcePoint, targetPoint));
 					_lastAttackDuration = num2 + num3;
 					_steps.Add(new Step
 					{
 						Kind = Kind.Move,
 						Card = source,
-						Destination = ScreenPoint(source),
+						Destination = sourcePoint,
 						Duration = (float)num2
 					});
 					_steps.Add(new Step
 					{
 						Kind = Kind.Target,
 						Card = target,
-						Destination = ScreenPoint(target),
+						Destination = targetPoint,
 						Duration = (float)num3,
 						AttackArrow = true
 					});
@@ -559,7 +633,7 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 						GameState gameState2 = GameState.Get();
 						_rapidRepeat = _repeatedSpell.IsContinuation(gameState2.GetGameEntity(), gameState2.GetTurn(), _repeatCardId, _repeatSourceId, _repeatTargetId, Time.realtimeSinceStartup);
 					}
-					Vector3 destination = ScreenPoint(source);
+					Vector3 destination = ScreenPoint(source, VisualContact.HandDrag);
 					ZonePlay battlefieldZone = GameState.Get().GetFriendlySidePlayer().GetBattlefieldZone();
 					List<Card> cards = battlefieldZone.GetCards();
 					Vector3 position = battlefieldZone.transform.position;
@@ -576,12 +650,14 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 						}
 					}
 					Vector3 destination2 = Camera.main.WorldToScreenPoint(position);
+					double distance = MovementDistance(CursorOrigin(), destination);
+					double distance2 = MovementDistance(destination, destination2);
 					_steps.Add(new Step
 					{
 						Kind = Kind.Move,
 						Card = source,
 						Destination = destination,
-						Duration = (float)(_rapidRepeat ? _timing.Between(0.1, 0.18) : _timing.TravelDuration())
+						Duration = (float)(_rapidRepeat ? _timing.MovementDuration(0.1, 0.18, distance) : _timing.TravelDuration(distance))
 					});
 					_steps.Add(new Step
 					{
@@ -595,16 +671,18 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 						Kind = Kind.Drag,
 						Card = source,
 						Destination = destination2,
-						Duration = (float)(_rapidRepeat ? _timing.Between(0.16, 0.28) : _timing.DragDuration())
+						Duration = (float)(_rapidRepeat ? _timing.MovementDuration(0.16, 0.28, distance2) : _timing.DragDuration(distance2))
 					});
 					if (target != null)
 					{
+						Vector3 targetPoint2 = ScreenPoint(target);
+						double distance3 = MovementDistance(destination2, targetPoint2);
 						_steps.Add(new Step
 						{
 							Kind = Kind.Target,
 							Card = target,
-							Destination = ScreenPoint(target),
-							Duration = (float)(_rapidRepeat ? _timing.Between(0.1, 0.18) : _timing.Between(0.32, 0.55))
+							Destination = targetPoint2,
+							Duration = (float)(_rapidRepeat ? _timing.MovementDuration(0.1, 0.18, distance3) : _timing.MovementDuration(0.32, 0.55, distance3))
 						});
 					}
 					_dragSequences++;
@@ -657,9 +735,9 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 		return num;
 	}
 
-	private void AddHover(Card card, float duration)
+	private void AddHover(Card card, float duration, VisualContact? contact = null)
 	{
-		Vector3 destination = ScreenPoint(card);
+		Vector3 destination = ScreenPoint(card, contact);
 		_steps.Add(new Step
 		{
 			Kind = Kind.Move,
@@ -676,10 +754,47 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 		});
 	}
 
-	private static Vector3 ScreenPoint(Card card)
+	private Vector3 CursorOrigin()
 	{
-		CardStandIn cardStandIn = (card.GetZone() as ZoneHand)?.GetStandIn(card);
-		return Camera.main.WorldToScreenPoint((cardStandIn != null) ? cardStandIn.transform.position : card.transform.position);
+		if (!_hasCursor)
+		{
+			_cursor = new Vector3((float)Screen.width * (float)_timing.Between(0.35, 0.65), (float)Screen.height * 0.38f, 0f);
+			_hasCursor = true;
+		}
+		return _cursor;
+	}
+
+	private static double MovementDistance(Vector3 from, Vector3 to)
+	{
+		return Vector2.Distance(new Vector2(from.x, from.y), new Vector2(to.x, to.y)) / (float)Math.Max(1, Screen.height);
+	}
+
+	private Vector3 ScreenPoint(Card card, VisualContact? contact = null)
+	{
+		Zone zone = card.GetZone();
+		ZoneHand zoneHand = zone as ZoneHand;
+		CardStandIn cardStandIn = zoneHand?.GetStandIn(card);
+		Camera main = Camera.main;
+		Vector3 point = main.WorldToScreenPoint((cardStandIn != null) ? cardStandIn.transform.position : card.transform.position);
+		if (!contact.HasValue || point.z <= 0f || !TraditionalMatch())
+		{
+			return point;
+		}
+		Actor actor = card.GetActor();
+		MeshRenderer meshRenderer = (actor != null) ? actor.GetMeshRenderer(false) : null;
+		if (meshRenderer == null)
+		{
+			return point;
+		}
+		Bounds bounds = meshRenderer.bounds;
+		Vector3 delta = main.WorldToScreenPoint(bounds.max) - main.WorldToScreenPoint(bounds.min);
+		float width = Math.Abs(delta.x);
+		float height = Math.Abs(delta.y);
+		float handSpacing = (zoneHand != null && zoneHand.GetCards().Count > 1) ? zoneHand.GetCardWidth() : width;
+		(float x, float y) offset = _points.Sample(contact.Value, width, height, handSpacing, Math.Min(point.x, (float)Screen.width - point.x), Math.Min(point.y, (float)Screen.height - point.y));
+		point.x += offset.x;
+		point.y += offset.y;
+		return point;
 	}
 
 	private void Begin(bool action, Card source, Card target)
@@ -701,11 +816,9 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 		_stepIndex = 0;
 		_stepEntered = false;
 		_sequenceStarted = Time.realtimeSinceStartup;
-		if (!_hasCursor)
-		{
-			_cursor = new Vector3((float)Screen.width * (float)_timing.Between(0.35, 0.65), (float)Screen.height * 0.38f, 0f);
-		}
-		_hasCursor = true;
+		CursorOrigin();
+		_viewWidth = Screen.width;
+		_viewHeight = Screen.height;
 		PegCursor pegCursor = PegCursor.Get();
 		if (pegCursor != null)
 		{
@@ -743,7 +856,7 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 				Finish(cancelled: true);
 				return;
 			}
-			if (Urgent())
+			if (Urgent(_localTurn))
 			{
 				CompletePreview();
 				return;
@@ -766,6 +879,7 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 				CompletePreview();
 				return;
 			}
+			ResizePreview(Screen.width, Screen.height);
 			if (!_stepEntered)
 			{
 				Enter(step);
@@ -783,10 +897,6 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 						_held.transform.position = ray.GetPoint(enter) + _heldOffset * (1f - num2);
 					}
 					_heldFrames++;
-				}
-				if (_arrowOwned)
-				{
-					UpdateArrow();
 				}
 			}
 			else if (step.Kind == Kind.Hover)
@@ -832,12 +942,40 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 		}
 		finally
 		{
-			long num3 = Stopwatch.GetTimestamp() - timestamp;
-			_tickTicks += num3;
-			if (num3 > _maxTickTicks)
+			RecordTickTime(timestamp);
+		}
+	}
+
+	private void RecordTickTime(long started)
+	{
+		long elapsed = Stopwatch.GetTimestamp() - started;
+		_tickTicks += elapsed;
+		if (elapsed > _maxTickTicks)
+		{
+			_maxTickTicks = elapsed;
+		}
+	}
+
+	private void ResizePreview(int width, int height)
+	{
+		if ((width != _viewWidth || height != _viewHeight) && width > 0 && height > 0 && _viewHeight > 0 && _lastKind != "discover" && TraditionalMatch())
+		{
+			float scale = (float)height / (float)_viewHeight;
+			float shift = ((float)width - (float)_viewWidth * scale) * 0.5f;
+			Vector3 Resize(Vector3 point)
 			{
-				_maxTickTicks = num3;
+				return new Vector3(point.x * scale + shift, point.y * scale, point.z);
 			}
+			_cursor = Resize(_cursor);
+			_segmentStart = Resize(_segmentStart);
+			_segmentEnd = Resize(_segmentEnd);
+			_bend *= scale;
+			for (int i = _stepIndex; i < _steps.Count; i++)
+			{
+				_steps[i].Destination = Resize(_steps[i].Destination);
+			}
+			_viewWidth = width;
+			_viewHeight = height;
 		}
 	}
 
@@ -923,6 +1061,28 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 		finally
 		{
 			MousePosition.SetValue(obj, value);
+		}
+	}
+
+	internal void LateTick()
+	{
+		if (!_arrowOwned || !_active)
+		{
+			return;
+		}
+		long timestamp = Stopwatch.GetTimestamp();
+		try
+		{
+			UpdateArrow();
+		}
+		catch (Exception ex)
+		{
+			_lastError = ex.GetBaseException().Message;
+			Finish(cancelled: false);
+		}
+		finally
+		{
+			RecordTickTime(timestamp);
 		}
 	}
 
@@ -1078,10 +1238,6 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 			_placementTimeouts++;
 			Finish(cancelled: false);
 		}
-		else if (_arrowOwned)
-		{
-			UpdateArrow();
-		}
 	}
 
 	private static bool IsObservationCandidate(Card card)
@@ -1214,7 +1370,7 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 			return;
 		}
 		GameState gameState = GameState.Get();
-		if (gameState.IsFriendlySidePlayerTurn() || Urgent())
+		if (gameState.IsFriendlySidePlayerTurn() || Urgent(localTurn: false))
 		{
 			return;
 		}
@@ -1256,7 +1412,7 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 			_observedEntityIds.Add(card.GetEntity().GetEntityId());
 			_observationsInTurn++;
 			_steps.Clear();
-			AddHover(card, (float)_timing.HoverDuration());
+			AddHover(card, (float)_timing.HoverDuration(), (card.GetZone() is ZoneHand) ? VisualContact.HandHover : VisualContact.MinionHover);
 			_hoverSequences++;
 			_lastKind = ((card.GetZone() is ZoneHand) ? "opponent-turn-hand" : "opponent-turn-minion");
 			if (card.GetZone() is ZoneHand)
@@ -1514,6 +1670,7 @@ internal sealed class ProcessHumanizedVisuals : IDisposable
 
 	public void Dispose()
 	{
+		WatchTimer(null);
 		Finish(cancelled: true);
 		_harmony.UnpatchSelf();
 		_current = null;

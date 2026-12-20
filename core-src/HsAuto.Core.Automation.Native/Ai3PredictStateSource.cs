@@ -3,14 +3,22 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
+using HsAuto.Core.Models;
 
 namespace HsAuto.Core.Automation.Native;
 
 internal sealed class Ai3PredictStateSource : INeteasePredictStateSource, IAsyncDisposable
 {
 	private readonly NeteasePowerLogStateTracker _history;
+
+	private Exception? _fatalReaderFailure;
+
+	private readonly Ai3OpeningLogRecovery _openingRecovery = new Ai3OpeningLogRecovery();
+
+	private string? _recheckEpoch;
 
 	private CancellationTokenSource? _stop;
 
@@ -46,6 +54,28 @@ internal sealed class Ai3PredictStateSource : INeteasePredictStateSource, IAsync
 
 	internal event Action<NativeInputs>? InputsObserved;
 
+	internal void ResetOpeningRecovery()
+	{
+		_openingRecovery.Reset();
+	}
+
+	internal void ObserveOpeningTimeout(ConstructedGameState state, int logTurn)
+	{
+		NativeInputs nativeInputs = Volatile.Read(in _inputs);
+		if (nativeInputs != null && !HasAuthoritativeGameOver && !(DateTimeOffset.UtcNow - nativeInputs.CapturedAt > TimeSpan.FromSeconds(2.0)))
+		{
+			switch (_openingRecovery.Observe(nativeInputs.Epoch, state, logTurn, DateTimeOffset.UtcNow))
+			{
+			case OpeningLogAction.Replay:
+				Volatile.Write(ref _recheckEpoch, nativeInputs.Epoch);
+				Log?.Invoke($"开局回合不同步（日志={logTurn}，客户端={state.Turn}），重新核对本进程的 Power.log。");
+				break;
+			case OpeningLogAction.RecoverClient:
+				throw new Ai3OpeningLogRecoveryException(logTurn, state.Turn);
+			}
+		}
+	}
+
 	public Ai3PredictStateSource()
 		: this(CreateConstructedHistory())
 	{
@@ -53,7 +83,7 @@ internal sealed class Ai3PredictStateSource : INeteasePredictStateSource, IAsync
 
 	internal static NeteasePowerLogStateTracker CreateConstructedHistory()
 	{
-		return new NeteasePowerLogStateTracker(preferLocalChoiceHeaderWithoutController: false, boxNativeOrder: true, omitEmptyDeckPops: true, arenaEntityGroups: false, deferInferredPlayerTag: true, preserveRewindPlayerTags: true, captureBattlegroundsBoundaries: false, freezePlayedCardIdsAtFirstBlockEnd: true, applyDormantCachedTags: true, deferInferredPlayerTagBatch: true, includeSecretParentAttachments: true);
+		return new NeteasePowerLogStateTracker(preferLocalChoiceHeaderWithoutController: false, boxNativeOrder: true, omitEmptyDeckPops: true, arenaEntityGroups: false, deferInferredPlayerTag: true, preserveRewindPlayerTags: true, captureBattlegroundsBoundaries: false, freezePlayedCardIdsAtFirstBlockEnd: true, applyDormantCachedTags: true, deferInferredPlayerTagBatch: true, includeSecretParentAttachments: true, captureBattlegroundsDuosMetadata: false, limitGraveyardTo100: true);
 	}
 
 	internal static NeteasePowerLogStateTracker CreateArenaHistory()
@@ -156,120 +186,165 @@ internal sealed class Ai3PredictStateSource : INeteasePredictStateSource, IAsync
 		{
 			throw new InvalidOperationException("AI3 source is already running.");
 		}
-		string directoryName;
-		using (Process process = Process.GetProcessById(hearthstoneProcessId))
-		{
-			directoryName = Path.GetDirectoryName(process.MainModule.FileName);
-		}
-		_enums = new NativeEnumCatalog(Path.Combine(directoryName, "Hearthstone_Data", "Managed"));
-		HearthstoneNativeReader reader = new HearthstoneNativeReader(hearthstoneProcessId);
+		cancellationToken.ThrowIfCancellationRequested();
+		Process process = Process.GetProcessById(hearthstoneProcessId);
 		try
 		{
-			string sessionDirectory = reader.ReadLogSessionDirectory() ?? throw new InvalidOperationException("最强AI3.0 等待目标客户端初始化原生日志目录。");
-			string text = HearthstoneNativeReader.BindPowerLogPath(directoryName, sessionDirectory);
-			Log?.Invoke("最强AI3.0 已绑定原生 Power.log：" + text);
-			await _history.InitializeBoundAsync(hearthstoneProcessId, battleTag, text, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-		}
-		catch
-		{
-			reader.Dispose();
-			throw;
-		}
-		_stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-		_worker = Task.Run(async () =>
-		{
-			(string Epoch, int Id) previousPacket = (Epoch: "", Id: 0);
-			using (reader)
+			DateTime started = process.StartTime.ToUniversalTime();
+			string directoryName = Path.GetDirectoryName(process.MainModule.FileName);
+			_enums = new NativeEnumCatalog(Path.Combine(directoryName, "Hearthstone_Data", "Managed"));
+			var (reader, sessionDirectory) = await Ai3ReaderStartup.OpenAsync(() => new HearthstoneNativeReader(hearthstoneProcessId), (HearthstoneNativeReader candidate) =>
 			{
-				using PeriodicTimer timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100.0));
-				lock (_arenaInputsSync)
+				if (!(candidate.Runtime.ProcessStartTimeUtc == started))
 				{
-					_nativeTimer = timer;
+					throw new InvalidOperationException("最强AI3.0 目标炉石进程已更换。");
 				}
-				try
+				return candidate.ReadLogSessionDirectory();
+			}, () => !process.HasExited, Log, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+			try
+			{
+				string text = HearthstoneNativeReader.BindPowerLogPath(directoryName, sessionDirectory);
+				Log?.Invoke("最强AI3.0 已绑定原生 Power.log：" + text);
+				await _history.InitializeBoundAsync(hearthstoneProcessId, battleTag, text, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+			}
+			catch
+			{
+				reader.Dispose();
+				throw;
+			}
+			_stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+			_worker = Task.Run(async () =>
+			{
+				(string Epoch, int Id) previousPacket = (Epoch: "", Id: 0);
+				using (reader)
 				{
-					while (await timer.WaitForNextTickAsync(_stop.Token).ConfigureAwait(continueOnCapturedContext: false))
+					using PeriodicTimer timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100.0));
+					lock (_arenaInputsSync)
 					{
-						try
+						_nativeTimer = timer;
+					}
+					try
+					{
+						while (await timer.WaitForNextTickAsync(_stop.Token).ConfigureAwait(continueOnCapturedContext: false))
 						{
-							if (_history.CaptureRewindOptionBoundaries)
+							try
 							{
-								lock (_arenaInputsSync)
+								if (_history.CaptureRewindOptionBoundaries)
 								{
-									if (timer.Period != TimeSpan.FromMilliseconds(100.0) && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= _arenaBurstUntilUnixMs)
+									lock (_arenaInputsSync)
 									{
-										timer.Period = TimeSpan.FromMilliseconds(100.0);
+										if (timer.Period != TimeSpan.FromMilliseconds(100.0) && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= _arenaBurstUntilUnixMs)
+										{
+											timer.Period = TimeSpan.FromMilliseconds(100.0);
+										}
 									}
 								}
+								long timestamp = Stopwatch.GetTimestamp();
+								long readCalls = reader.Runtime.ReadCalls;
+								NativeInputs nativeInputs = reader.ReadInputs();
+								if (Volatile.Read(in _recheckEpoch) != null)
+								{
+									string text2 = Interlocked.Exchange(ref _recheckEpoch, null);
+									if (text2 != null && nativeInputs?.Epoch == text2)
+									{
+										try
+										{
+											string text3 = reader.ReadLogSessionDirectory();
+											if (text3 != null)
+											{
+												_history.RequestOpeningReplay(HearthstoneNativeReader.BindPowerLogPath(directoryName, text3));
+											}
+										}
+										catch (Exception ex) when ((ex is IOException || ex is InvalidOperationException || ex is InvalidDataException || ex is ArgumentException) ? true : false)
+										{
+											Log?.Invoke("开局日志目录暂时不可用：" + ex.GetType().Name);
+										}
+									}
+								}
+								ReadMeasured?.Invoke(new Ai3NativeReadTiming(DateTimeOffset.UtcNow, Stopwatch.GetElapsedTime(timestamp).TotalMilliseconds, reader.Runtime.ReadCalls - readCalls, (nativeInputs?.Options?.Id).GetValueOrDefault()));
+								(string, int) tuple = (nativeInputs?.Epoch ?? "", (nativeInputs?.Options?.Id).GetValueOrDefault());
+								(string, int) tuple2 = tuple;
+								(string, int) tuple3 = previousPacket;
+								if (tuple2.Item1 != tuple3.Item1 || tuple2.Item2 != tuple3.Item2)
+								{
+									previousPacket = tuple;
+									Volatile.Write(ref _optionsObservedAtUnixMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+								}
+								NativePlayer nativePlayer = nativeInputs?.Players.SingleOrDefault((NativePlayer p) => p.Local);
+								if ((object)nativePlayer != null)
+								{
+									_history.SetAuthoritativeLocalPlayerId(nativePlayer.Id);
+								}
+								Volatile.Write(ref _inputs, nativeInputs);
+								Volatile.Write(ref _error, "");
+								if ((object)nativeInputs != null)
+								{
+									RecordArenaNativeInputs(nativeInputs);
+								}
+								if ((object)nativeInputs != null)
+								{
+									InputsObserved?.Invoke(nativeInputs);
+								}
 							}
-							long timestamp = Stopwatch.GetTimestamp();
-							long readCalls = reader.Runtime.ReadCalls;
-							NativeInputs nativeInputs = reader.ReadInputs();
-							ReadMeasured?.Invoke(new Ai3NativeReadTiming(DateTimeOffset.UtcNow, Stopwatch.GetElapsedTime(timestamp).TotalMilliseconds, reader.Runtime.ReadCalls - readCalls, (nativeInputs?.Options?.Id).GetValueOrDefault()));
-							(string, int) tuple = (nativeInputs?.Epoch ?? "", (nativeInputs?.Options?.Id).GetValueOrDefault());
-							(string, int) tuple2 = tuple;
-							(string, int) tuple3 = previousPacket;
-							if (tuple2.Item1 != tuple3.Item1 || tuple2.Item2 != tuple3.Item2)
+							catch (Exception ex) when ((ex is IOException || ex is InvalidDataException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 							{
-								previousPacket = tuple;
-								Volatile.Write(ref _optionsObservedAtUnixMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+								Volatile.Write(ref _inputs, null);
+								Volatile.Write(ref _error, ex.Message);
 							}
-							NativePlayer nativePlayer = nativeInputs?.Players.SingleOrDefault((NativePlayer p) => p.Local);
-							if ((object)nativePlayer != null)
+							catch (InvalidOperationException ex2) when (!HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 							{
-								_history.SetAuthoritativeLocalPlayerId(nativePlayer.Id);
+								Volatile.Write(ref _inputs, null);
+								Volatile.Write(ref _error, ex2.Message);
+								if (ex2.Message == "目标炉石已退出。")
+								{
+									break;
+								}
 							}
-							Volatile.Write(ref _inputs, nativeInputs);
-							Volatile.Write(ref _error, "");
-							if ((object)nativeInputs != null)
+							catch (Exception ex3)
 							{
-								RecordArenaNativeInputs(nativeInputs);
-							}
-							if ((object)nativeInputs != null)
-							{
-								InputsObserved?.Invoke(nativeInputs);
-							}
-						}
-						catch (Exception ex) when ((ex is IOException || ex is InvalidDataException) ? true : false)
-						{
-							Volatile.Write(ref _inputs, null);
-							Volatile.Write(ref _error, ex.Message);
-						}
-						catch (InvalidOperationException ex2)
-						{
-							Volatile.Write(ref _inputs, null);
-							Volatile.Write(ref _error, ex2.Message);
-							if (ex2.Message == "目标炉石已退出。")
-							{
+								if (HsAuto.Core.Monitoring.MemoryFailure.Is(ex3))
+								{
+									Volatile.Write(ref _fatalReaderFailure, ex3);
+									break;
+								}
+								Volatile.Write(ref _inputs, null);
+								Volatile.Write(ref _error, ex3.GetType().Name + ": " + ex3.Message);
+								Log?.Invoke("最强AI3.0 原生读取停止：" + _error);
 								break;
 							}
 						}
-						catch (Exception ex3)
+					}
+					catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+					{
+					}
+					finally
+					{
+						lock (_arenaInputsSync)
 						{
-							Volatile.Write(ref _inputs, null);
-							Volatile.Write(ref _error, ex3.GetType().Name + ": " + ex3.Message);
-							Log?.Invoke("最强AI3.0 原生读取停止：" + _error);
-							break;
+							_nativeTimer = null;
 						}
 					}
 				}
-				catch (OperationCanceledException) when (_stop.IsCancellationRequested)
-				{
-				}
-				finally
-				{
-					lock (_arenaInputsSync)
-					{
-						_nativeTimer = null;
-					}
-				}
-			}
-		}, CancellationToken.None);
-		Log?.Invoke("最强AI3.0 已启动独立跨进程读取器；Power.log 提供连续事件历史，游戏内没有新增队列。");
+			}, CancellationToken.None);
+			Log?.Invoke("最强AI3.0 已启动独立跨进程读取器；Power.log 提供连续事件历史，游戏内没有新增队列。");
+		}
+		finally
+		{
+			process.Dispose();
+		}
 	}
 
 	public NeteasePredictStateSnapshot GetSnapshot()
 	{
+		if (Volatile.Read(ref _fatalReaderFailure) is Exception failure)
+		{
+			ExceptionDispatchInfo.Capture(failure).Throw();
+		}
+		if (_history.ReplayingOpening)
+		{
+			throw new InvalidOperationException("等待本账号开局日志重建。");
+		}
+		int replayGen = _history.OpeningReplayGeneration;
 		ThrowIfMatchEnded();
 		NativeInputs nativeInputs = Volatile.Read(in _inputs);
 		if ((object)nativeInputs == null || DateTimeOffset.UtcNow - nativeInputs.CapturedAt > TimeSpan.FromSeconds(2.0))
@@ -279,10 +354,19 @@ internal sealed class Ai3PredictStateSource : INeteasePredictStateSource, IAsync
 		NativePlayer local = nativeInputs.Players.SingleOrDefault((NativePlayer p) => p.Local) ?? throw new InvalidOperationException("最强AI3.0 无法确认原生本方玩家。");
 		_history.SetAuthoritativeLocalPlayerId(local.Id);
 		NeteasePredictStateSnapshot neteasePredictStateSnapshot = _history.GetSnapshot();
+		if (_history.ReplayingOpening || _history.OpeningReplayGeneration != replayGen)
+		{
+			throw new InvalidOperationException("等待本账号开局日志重建。");
+		}
 		NativeChoice nativeChoice = nativeInputs.Choices.SingleOrDefault((NativeChoice c) => c.PlayerId == local.Id);
 		if (neteasePredictStateSnapshot.ChoiceType == "MULLIGAN")
 		{
-			neteasePredictStateSnapshot = _history.GetReceivedMulliganSnapshot(neteasePredictStateSnapshot.ChoiceId) ?? throw new InvalidOperationException("最强AI3.0 等待起手选择包接收完成。");
+			var mulligan = _history.GetReceivedMulliganSnapshot(neteasePredictStateSnapshot.ChoiceId);
+			if (_history.ReplayingOpening || _history.OpeningReplayGeneration != replayGen)
+			{
+				throw new InvalidOperationException("等待本账号开局日志重建。");
+			}
+			neteasePredictStateSnapshot = mulligan ?? throw new InvalidOperationException("最强AI3.0 等待起手选择包接收完成。");
 		}
 		if (neteasePredictStateSnapshot.ChoiceId > 0 && ((object)nativeChoice == null || nativeChoice.Id != neteasePredictStateSnapshot.ChoiceId || nativeChoice.Source != neteasePredictStateSnapshot.ChoiceSourceEntityId || nativeChoice.Min != neteasePredictStateSnapshot.ChoiceCountMin || nativeChoice.Max != neteasePredictStateSnapshot.ChoiceCountMax || _enums.Name("CHOICE_TYPE", nativeChoice.Type) != neteasePredictStateSnapshot.ChoiceType || !nativeChoice.Entities.SequenceEqual(neteasePredictStateSnapshot.ChoiceEntityIds ?? Array.Empty<int>())))
 		{

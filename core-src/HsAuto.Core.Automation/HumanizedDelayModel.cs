@@ -13,6 +13,8 @@ internal sealed class HumanizedDelayModel
 
 	private double _turnSpeedFactor = 1.0;
 
+	private double _actionSpeedFactor = 1.0;
+
 	internal double SessionSpeedFactor => _sessionSpeedFactor;
 
 	public HumanizedDelayModel(Func<double>? nextUnit = null)
@@ -21,7 +23,7 @@ internal sealed class HumanizedDelayModel
 		_sessionSpeedFactor = Lerp(0.86, 1.18, NextUnit());
 	}
 
-	public int NextDelayMs(HumanizedActionCategory category, string turnKey, int minimumDelayMs, int maximumDelayMs, bool allowHesitation = true)
+	public int NextDelayMs(HumanizedActionCategory category, string turnKey, int minimumDelayMs, int maximumDelayMs, bool allowHesitation = true, double logOddsShift = 0.0)
 	{
 		ArgumentOutOfRangeException.ThrowIfNegative(minimumDelayMs, "minimumDelayMs");
 		if (maximumDelayMs < minimumDelayMs)
@@ -33,10 +35,10 @@ internal sealed class HumanizedDelayModel
 		{
 			return minimumDelayMs;
 		}
-		double num = (Math.Log(Math.Max(1, minimumDelayMs)) + Math.Log(maximumDelayMs)) / 2.0;
-		double num2 = NextStandardNormal();
-		double num3 = Math.Exp(num + 0.43 * num2);
-		num3 *= _sessionSpeedFactor * _turnSpeedFactor;
+		_actionSpeedFactor = _actionSpeedFactor * 0.78 + Lerp(0.86, 1.14, NextUnit()) * 0.22;
+		double num = (double)maximumDelayMs - (double)minimumDelayMs;
+		double num2 = Math.Clamp((Math.Sqrt((double)Math.Max(1, minimumDelayMs) * (double)maximumDelayMs) * _sessionSpeedFactor * _turnSpeedFactor * _actionSpeedFactor - (double)minimumDelayMs) / num, 0.08, 0.82);
+		double num3 = Math.Log(num2 / (1.0 - num2)) + Math.Clamp(logOddsShift, -1.5, 1.0) + 1.1 * NextStandardNormal();
 		double num4;
 		switch (category)
 		{
@@ -61,9 +63,10 @@ internal sealed class HumanizedDelayModel
 		double num5 = num4;
 		if (allowHesitation && NextUnit() < num5)
 		{
-			num3 += Lerp(450.0, 1650.0, NextUnit());
+			num3 += Lerp(0.5, 1.2, NextUnit());
 		}
-		return Math.Clamp((int)Math.Round(num3), minimumDelayMs, maximumDelayMs);
+		double num6 = 1.0 / (1.0 + Math.Exp(0.0 - num3));
+		return Math.Clamp((int)Math.Round((double)minimumDelayMs + num * num6), minimumDelayMs, maximumDelayMs);
 	}
 
 	private void EnsureTurn(string turnKey)

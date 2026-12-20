@@ -1,6 +1,6 @@
 # JiuZhang-HsAuto
 
-> **私有仓库。** 完整应用源码派生自官方 HsAuto 0.9.75，不对外授予分发许可。
+> **公开仓库。** 完整应用源码派生自官方 HsAuto 0.9.75，不对外授予分发许可。
 > 根目录 MIT 只覆盖 [ORIGINAL-WORK.md](ORIGINAL-WORK.md) 列出的原创工具、文档和
 > 品牌资源；其余源码与第三方组件不在 MIT 范围内。公开的原创材料仓库为
 > `wuc2765/JiuZhang-HsAuto-Open`。
@@ -12,6 +12,12 @@
 > **这不是官方项目。** 本项目与网易、暴雪、HsAuto 官方均无关联。
 > 仅用于学习、研究与个人自动化实验。使用本源码或构建产物可能导致账号被封禁，
 > 也可能违反游戏服务条款；请自行评估并承担全部风险。详见 [NOTICE.md](NOTICE.md)。
+
+## D16 下载与使用
+
+[下载 Windows x64 版及校验文件](https://github.com/wuc2765/JiuZhang-HsAuto/releases/tag/v0.9.75-d16) · [版本说明](docs/D16.md)
+
+D16 会自动点击原生登录协议弹窗的“继续”按钮，可能代表接受相关条款。请先确认同意相关条款。脚本运行时每个账号有一个独立监控进程，使用同一份 HsAuto.exe 启动。正常退出时监控随之停止。
 
 ## 功能概览
 
@@ -29,12 +35,12 @@
 |---|---|
 | `src/` | WinForms + WebView2 客户端（`HsAuto.dll`） |
 | `core-src/` | 自动化核心、策略、原生读局与网易直连（`HsAuto.Core.dll`） |
-| `plugin-src/` | BepInEx / UnityBridge 游戏插件（`hdt.dll`） |
+| `plugin-src/` | BepInEx / UnityBridge 游戏插件（`overlay_bridge.dll`） |
 | `assets/` | 清理后的 UI、图标与品牌资源 |
 | `refs/` | 本地引用程序集占位说明；DLL 不提交（见 `refs/README.md`） |
 | `tools/` | 构建、打包、门禁与清理脚本 |
 | `docs/` | 环境、决策、外部依赖、AI3 说明与项目历史 |
-| `release-manifest.json` | 发布包精确文件清单（62 个文件） |
+| `release-manifest.json` | 发布包精确文件清单（59 个文件） |
 
 清理阶段摘要见 [docs/HISTORY.md](docs/HISTORY.md)。
 
@@ -43,7 +49,7 @@
 完整说明见 [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md)。最低要求：
 
 - Windows 10 1809+ / Windows 11，x64；管理员权限。
-- .NET 8 SDK（构建）与 .NET 8 Desktop Runtime（源码运行；发布版为自包含单文件）。
+- .NET 10 SDK（C# 14，目标框架 .NET 8）与 .NET 8 Desktop Runtime（源码运行；发布版为自包含单文件）。
 - Microsoft Edge WebView2 Runtime。
 - Python 3.10+（仅构建门禁与打包脚本使用）。
 - 炉石传说 + Battle.net 客户端；BepInEx 5.4.x / Doorstop。
@@ -53,7 +59,7 @@
 
 ## 构建
 
-先按 [refs/README.md](refs/README.md) 补齐 `refs/`（游戏程序集不可再分发）：
+请按 [refs/README.md](refs/README.md) 补齐 `refs/`，并自行准备项目文件引用的 build-inputs 资源。源码仓库不含完整构建输入。
 
 ```powershell
 dotnet build .\core-src\HsAuto.Core.csproj -c Release
@@ -64,12 +70,12 @@ dotnet build .\plugin-src\hdt.csproj -c Release
 完整发布包（需要本地官方 0.9.75 包与安装包）：
 
 ```powershell
-$env:HSAUTO_OFFICIAL_PACKAGE = "<解包后的官方 0.9.75 目录>"
-$env:HSAUTO_INSTALLERS_DIR = "<WebView2/VC++ 安装包目录>"
+$env:HSAUTO_OFFICIAL_PACKAGE = 'path-to-package'
+# 安装包放在 build-inputs/installers 目录
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build-release.ps1
 ```
 
-严格门禁会检查 62 个文件、官方残留、禁用字符串与声明项。`out/`、`refs/*.dll`、
+严格门禁会检查 59 个文件、官方残留、禁用字符串与声明项。`out/`、`refs/*.dll`、
 `build-inputs/` 均不提交。
 
 ## 运行与数据

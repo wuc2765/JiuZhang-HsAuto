@@ -56,7 +56,7 @@ internal static class RandomizedRuntimeImage
 
 	internal const int MinimumCodeLength = 6;
 
-	internal const int MaximumCodeLength = 10;
+	internal const int MaximumCodeLength = 13;
 
 	private const int CurrentRecordSchema = 1;
 
@@ -70,25 +70,33 @@ internal static class RandomizedRuntimeImage
 
 	internal static string GenerateCode()
 	{
-		char[] array = new char[RandomNumberGenerator.GetInt32(6, 11)];
+		char[] array = new char[RandomNumberGenerator.GetInt32(MinimumCodeLength, MaximumCodeLength + 1)];
 		for (int i = 0; i < array.Length; i++)
 		{
-			array[i] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"[RandomNumberGenerator.GetInt32("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".Length)];
+			array[i] = Alphabet[RandomNumberGenerator.GetInt32(Alphabet.Length)];
+		}
+		if (!array.Any(char.IsAsciiDigit))
+		{
+			array[RandomNumberGenerator.GetInt32(array.Length)] = Alphabet[RandomNumberGenerator.GetInt32(52, 62)];
+		}
+		if (!array.Any(char.IsAsciiLetter))
+		{
+			array[RandomNumberGenerator.GetInt32(array.Length)] = Alphabet[RandomNumberGenerator.GetInt32(52)];
 		}
 		return new string(array);
 	}
 
 	internal static bool IsRuntimeImageFileName(string? fileName)
 	{
-		if (string.IsNullOrWhiteSpace(fileName) || !fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+		if (string.IsNullOrWhiteSpace(fileName) || !string.Equals(fileName, Path.GetFileName(fileName), StringComparison.Ordinal) || !fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
 		{
 			return false;
 		}
 		string fileNameWithoutExtension = Path.GetFileNameWithoutExtension(fileName);
 		int length = fileNameWithoutExtension.Length;
-		if (length >= 6 && length <= 10)
+		if (length >= MinimumCodeLength && length <= MaximumCodeLength)
 		{
-			return fileNameWithoutExtension.All((char character) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".IndexOf(character) >= 0);
+			return fileNameWithoutExtension.All((char character) => Alphabet.IndexOf(character) >= 0);
 		}
 		return false;
 	}

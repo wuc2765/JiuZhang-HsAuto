@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "decision": "D14",
+  "features": [
+    {
+      "id": "attack-input-method-correction",
+      "decision": "D14",
+      "tokens": [
+        "AttackInputMethodCorrection",
+        "SendAttackInputMethod"
+      ],
+      "allowed_labels": [
+        "@plugin"
+      ],
+      "harmony_id": "local.overlay.input-telemetry",
+      "env_var": "HSAUTO_ATTACK_INPUT_CORRECTION_AUTOMATION_ACTIVE",
+      "scope": "telemetry-only",
+      "rationale": "Merges confirmed script-driven constructed attacks into Hearthstone drag-attack telemetry counters; does not alter gameplay outcomes, official licensing, or account data."
+    }
+  ]
+}

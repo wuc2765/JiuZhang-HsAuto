@@ -13,17 +13,17 @@
     <CheckForOverflowUnderflow>False</CheckForOverflowUnderflow>
   </PropertyGroup>
   <PropertyGroup>
-    <ApplicationIcon>..\assets\branding\app.ico</ApplicationIcon>
+    <ApplicationIcon>..\build-inputs\branding\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RootNamespace />
   </PropertyGroup>
   <ItemGroup>
-    <None Remove="..\assets\branding\HsAuto.App.Assets.hsauto.ico" />
-    <None Remove="..\assets\branding\HsAuto.App.Assets.bai-premium.ico" />
-    <None Remove="..\assets\branding\HsAuto.App.Assets.hearthstone-hero-portraits.json" />
-    <EmbeddedResource Include="..\assets\branding\HsAuto.App.Assets.hsauto.ico" LogicalName="HsAuto.App.Assets.hsauto.ico" />
-    <EmbeddedResource Include="..\assets\branding\HsAuto.App.Assets.bai-premium.ico" LogicalName="HsAuto.App.Assets.bai-premium.ico" />
-    <EmbeddedResource Include="..\assets\branding\HsAuto.App.Assets.hearthstone-hero-portraits.json" LogicalName="HsAuto.App.Assets.hearthstone-hero-portraits.json" />
+    <None Remove="..\build-inputs\branding\HsAuto.App.Assets.hsauto.ico" />
+    <None Remove="..\build-inputs\branding\HsAuto.App.Assets.bai-premium.ico" />
+    <None Remove="..\build-inputs\branding\HsAuto.App.Assets.hearthstone-hero-portraits.json" />
+    <EmbeddedResource Include="..\build-inputs\branding\HsAuto.App.Assets.hsauto.ico" LogicalName="HsAuto.App.Assets.hsauto.ico" />
+    <EmbeddedResource Include="..\build-inputs\branding\HsAuto.App.Assets.bai-premium.ico" LogicalName="HsAuto.App.Assets.bai-premium.ico" />
+    <EmbeddedResource Include="..\build-inputs\branding\HsAuto.App.Assets.hearthstone-hero-portraits.json" LogicalName="HsAuto.App.Assets.hearthstone-hero-portraits.json" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\core-src\HsAuto.Core.csproj" />

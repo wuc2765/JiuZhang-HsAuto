@@ -7,6 +7,64 @@ namespace HsAuto.App;
 
 internal static class UiLayout
 {
+	public static FlowLayoutPanel WrappingInline(params Control[] controls)
+	{
+		FlowLayoutPanel row = new FlowLayoutPanel
+		{
+			Name = "WrappingInlineSetting",
+			AutoSize = true,
+			AutoSizeMode = AutoSizeMode.GrowAndShrink,
+			WrapContents = true,
+			Margin = new Padding(4, 2, 14, 8),
+			Padding = new Padding(0, 2, 0, 2)
+		};
+		foreach (Control control in controls)
+		{
+			control.Dock = DockStyle.None;
+			control.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+			control.Margin = new Padding(0, 4, 8, 4);
+			if (control is CheckBox or Label)
+			{
+				control.AutoSize = true;
+			}
+			row.Controls.Add(control);
+		}
+		Control? subscribedParent = null;
+		row.ParentChanged += (object? _, EventArgs _) =>
+		{
+			if (subscribedParent != null)
+			{
+				subscribedParent.ClientSizeChanged -= Resize;
+			}
+			subscribedParent = row.Parent;
+			if (subscribedParent != null)
+			{
+				subscribedParent.ClientSizeChanged += Resize;
+			}
+			Resize(null, EventArgs.Empty);
+		};
+		row.Disposed += (object? _, EventArgs _) =>
+		{
+			if (subscribedParent != null)
+			{
+				subscribedParent.ClientSizeChanged -= Resize;
+			}
+		};
+		return row;
+		void Resize(object? sender, EventArgs args)
+		{
+			if (row.Parent != null)
+			{
+				int num = Math.Max(1, row.Parent.ClientSize.Width - row.Parent.Padding.Horizontal - row.Margin.Horizontal);
+				row.MaximumSize = new Size(num, 0);
+				foreach (Control control2 in controls)
+				{
+					control2.MaximumSize = new Size(Math.Max(1, num - control2.Margin.Horizontal), 0);
+				}
+			}
+		}
+	}
+
 	public static TableLayoutPanel Inline(params Control[] controls)
 	{
 		TableLayoutPanel row = new TableLayoutPanel

@@ -11,8 +11,39 @@ public static class HearthstonePowerLogConfiguration
 {
 	public static bool RequiredFor(BotSettings settings)
 	{
-		_ = settings;
-		return false;
+		bool constructedRequired;
+		switch (settings.ConstructedStrategyName)
+		{
+		case "NeteaseNativeConstructed":
+		case "NeteaseDirectConstructed":
+		case "NeteaseFileConstructed":
+			constructedRequired = true;
+			break;
+		default:
+			constructedRequired = false;
+			break;
+		}
+		bool required = constructedRequired;
+		if (!required)
+		{
+			string arenaStrategyName = settings.ArenaStrategyName;
+			required = arenaStrategyName == "NeteaseNativeArena" || arenaStrategyName == "NeteaseDirectArena";
+		}
+		if (!required)
+		{
+			switch (settings.StrategyName)
+			{
+			case "NeteaseNativeBattlegrounds":
+			case "NeteaseDirectBattlegrounds":
+			case "NeteaseNativeBattlegroundsDuos":
+				required = true;
+				break;
+			default:
+				required = false;
+				break;
+			}
+		}
+		return required;
 	}
 
 	public static void EnsureEnabled()

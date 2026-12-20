@@ -43,25 +43,29 @@
 
 ## 2. BepInEx / Doorstop
 
-- `BepInEx.Runtime` 40 个文件，来自官方包携带的 BepInEx/Harmony/Doorstop 运行时。
+- `BepInEx.Runtime` 38 个文件，来自开源 BepInEx/Harmony/Doorstop 运行时（D14 已彻底移除旧版 `hdt_v2.dll` / `hsloader.dll`）。
 - 第三方开源组件；保留用于游戏注入与 Harmony 补丁。
+- 插件编译参考集：`refs/Hearthstone/.../Assembly-CSharp.dll` 与
+  `Blizzard.T5.Game.dll` 取自当前炉石客户端（0.9.89 时空酒馆修复需要
+  `ChoiceCardMgr.GetBattlegroundsShopChoice` 与 `Blizzard.T5.Game.Spells.ISpell`）；
+  仅用于编译，不随发布包分发。
 
-## 3. HsAuto 原生加载器（保留但声明）
+## 3. 已退役原生与网页兼容组件（D14，不得重新引入）
 
-- `BepInEx.Runtime/BepInEx/hsreplay/hdt_v2.dll`
-- `BepInEx.Runtime/BepInEx/native/hsloader.dll`
-- 两者同 sha256 `cd9f4041…`，是官方 HsAuto 原生输入加载器；重建插件仍 P/Invoke
-  `hs_loader_imports/rejections/activate`，因此暂时保留。
-- 长期计划：重建自有加载器或移除原生输入路径。
+- `BepInEx.Runtime/BepInEx/hsreplay/hdt_v2.dll`、`BepInEx.Runtime/BepInEx/native/hsloader.dll`（sha256 `cd9f4041…`）：原官方原生输入加载器，已随纯托管 `ProcessScopedUserUiExecution` / `ProcessHumanizedVisuals` 成熟而彻底退役。
+- `hdt_v3.dll`、`BepInEx/patchers/hswebcompat.dll`、`BepInEx/patchers/HSA_v3.dll`（sha256 `5680d626…`）：原官方 WebView 兼容层，已彻底退役。
+- 安装器按已知 SHA-256 哈希与程序集名称安全清理游戏目录中的退役组件，绝不删除未知文件，也不触碰 `BepInEx/core`、`winhttp.dll` 或 `doorstop_config.ini`。
 
-## 4. WebView 兼容层
+## 4. 自建反检测特性（D14，显式声明）
 
-- `hdt_v3.dll`：官方构建的 WebView 兼容 patcher，安装器强制要求，缺失会阻止 BepInEx
-  安装。暂时保留并声明；长期从源码重建。
+- `attack-input-method-correction`（`AttackInputMethodCorrection`）：在自建纯托管插件 `overlay_bridge.dll` 中通过中性 Harmony ID `local.overlay.input-telemetry` 挂钩 `HearthstoneTelemetry.TelemetryClient.SendAttackInputMethod`，将已确认的脚本传统对战攻击计数并入拖拽攻击遥测统计；仅修正本地遥测统计，不引入任何卡密/租约/官方服务器依赖。
+- 窗口标题随机隐匿（`RuntimeImageLauncher.WindowTitle`）：桌面 WinForms 主窗口标题与 WebView2 的 `document.title` 均同步随机化为与随机运行镜像一致的字母数字标识。
+- 门禁约束：由 `tools/antidetection-declarations.json` 严格限定上述特征仅允许出现在自建插件 `@plugin`（`overlay_bridge.dll`）中，且商业/官方残留禁词（`NON_DECLARABLE`）永不可豁免。
 
 ## 5. 数据与安装包
 
-- `Data/hdt-by-id.json`：游戏卡牌数据。
+- `Data/hdt-by-id.json`：游戏卡牌数据（已与官方 0.9.97 逐字节复核一致，36,803 张中文 HDT 卡牌库，经
+  `build-inputs/official-runtime/` 覆盖注入）。
 - `环境安装包/`：微软签名的 WebView2 / VC++ 运行库，可选。
 
 ## 6. GoldStudio 同步通道
@@ -82,7 +86,7 @@
   的 `WEB_TOKEN` 值，启动完成后立即清除；这是 Battle.net 自动登录所需。
 - Token 不随发布包分发。除本机 DPAPI 文件外，Token 还会出现在：
   - 账号备份/导出 JSON（定时备份与桌面“导出所有账号信息”，明文）；
-  - `导入 token` / `查看 token` 的文本与剪贴板；
+  - `导入账号` / `导出账号`（原 `导入 token` / `查看 token`）的简洁版/完整版文本与剪贴板；
   - GoldStudio/远程同步的 `SyncDevice` 上传（服务端会收到账号 Token）；
   - 邮箱登录回执 `%LOCALAPPDATA%\HsAuto\email-login-receipts\*.bin`
     （DPAPI 无熵，上传成功后清除）。
@@ -99,12 +103,13 @@
 ## 8. 已移除，不得重新引入
 
 - Frida / `frida-clr` 注入、盒子原包监听
-- 官方 Gitee 更新通道、RSA 更新签名公钥、官方更新标记
+- 官方 Gitee 更新通道、RSA 更新签名公钥、`hsauto-update-2026-01`
 - 官方 Watchdog / Updater / `PackageInfo.json` / 5 份官方完整性清单
-- 插件官方租约（官方租约标记、RSA-3072 公钥、能力环境变量）
-- 插件 `AttackInputMethodCorrection` 遥测改写
+- 插件官方租约（`hsauto-license-2026-01`、RSA-3072 公钥、能力环境变量）、进程内 `TokenLoginPatches` 与官方原始遥测改写
+- 已退役官方组件与官方伪装插件（`hdt_v2.dll`、`hsloader.dll`、`hdt_v3.dll`、`hswebcompat.dll`、`heart_overlay1.dll`、`firestone.dll`）
 
 > AI2/AI3 策略本身已在 D11 中恢复（无 Frida）；`frida-clr` 仍由门禁禁止。
+> D14 显式声明的自建反检测特性见第 4 节，仅允许出现在 `overlay_bridge.dll` 中。
 > 网易直连接口与 AI3 原生读局见第 1.1、1.2 节。
 
-门禁会阻止上述字符串重新出现在 `HsAuto.Core.dll` / `HsAuto.dll` / `hdt.dll` 中。
+门禁会阻止上述未声明字符串重新出现在 `HsAuto.Core.dll` / `HsAuto.dll` / `overlay_bridge.dll` 中。

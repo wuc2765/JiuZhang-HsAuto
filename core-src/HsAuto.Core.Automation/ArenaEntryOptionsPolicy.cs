@@ -2,7 +2,7 @@ using System;
 
 namespace HsAuto.Core.Automation;
 
-public sealed class ArenaEntryOptionsPolicy(bool stopAfterUnlock, bool spendAllGold)
+public sealed class ArenaEntryOptionsPolicy(bool stopAfterUnlock, bool spendAllGold, ArenaTicketBudget? budget = null)
 {
 	private int _ticketsBefore = -1;
 
@@ -14,6 +14,7 @@ public sealed class ArenaEntryOptionsPolicy(bool stopAfterUnlock, bool spendAllG
 
 	public void MarkPurchaseSubmitted(ArenaNavigationState state, DateTimeOffset now)
 	{
+		budget?.Reserve(state, now);
 		_ticketsBefore = state.TicketsOwned;
 		_goldBefore = state.Gold;
 		_cost = state.TicketGoldCost;
@@ -44,6 +45,11 @@ public sealed class ArenaEntryOptionsPolicy(bool stopAfterUnlock, bool spendAllG
 			{
 				return ArenaEntryOptionAction.Continue;
 			}
+			ArenaEntryOptionAction? arenaEntryOptionAction = budget?.Reconcile(state, now);
+			if (arenaEntryOptionAction.HasValue)
+			{
+				return arenaEntryOptionAction.GetValueOrDefault();
+			}
 			if (_ticketsBefore >= 0)
 			{
 				if (!state.GoldAvailable || state.TicketsOwned <= _ticketsBefore || state.Gold > _goldBefore - _cost)
@@ -60,7 +66,7 @@ public sealed class ArenaEntryOptionsPolicy(bool stopAfterUnlock, bool spendAllG
 			{
 				return ArenaEntryOptionAction.Wait;
 			}
-			if (state.Gold >= state.TicketGoldCost)
+			if (state.TicketGoldCost > 0 && state.Gold >= state.TicketGoldCost && (budget == null || budget.CanPurchase(state.TicketGoldCost)))
 			{
 				return ArenaEntryOptionAction.PurchaseOneTicket;
 			}

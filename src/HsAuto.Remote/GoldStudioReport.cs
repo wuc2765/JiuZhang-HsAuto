@@ -2,6 +2,8 @@ namespace HsAuto.Remote;
 
 public sealed class GoldStudioReport
 {
+	public long? DeferReviewRevision { get; set; }
+
 	public GoldStudioCompletionSnapshot? CompletionSnapshot { get; set; }
 
 	public string AccountId { get; set; } = "";

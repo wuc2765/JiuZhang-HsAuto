@@ -97,6 +97,8 @@ internal sealed class BattleNetAccountLoginForm : Form
 
 	private readonly bool _manualVerification;
 
+	private bool _credentialRejectionConfirmed;
+
 	private readonly LoginProxyConnection? _loginProxy;
 
 	private EmailLoginProxyTunnel? _proxyTunnel;
@@ -547,6 +549,12 @@ internal sealed class BattleNetAccountLoginForm : Form
 		{
 			return;
 		}
+		if (_automation != null && !_manualVerification
+			&& EmailLoginAutomation.IsCredentialRejectionResponse(args.Request.Uri, args.Request.Method, args.Response.StatusCode))
+		{
+			_credentialRejectionConfirmed = true;
+			return;
+		}
 		TryCaptureToken(args.Request.Uri, "request");
 		try
 		{
@@ -744,6 +752,12 @@ internal sealed class BattleNetAccountLoginForm : Form
 	{
 		if (_automation == null || _completed || IsDisposed)
 		{
+			return;
+		}
+		if (_credentialRejectionConfirmed)
+		{
+			FailureDetail = "credentials-rejected:srp-password-proof";
+			FailAutomation("credentials-rejected");
 			return;
 		}
 		if (DateTime.UtcNow >= _automationDeadline)

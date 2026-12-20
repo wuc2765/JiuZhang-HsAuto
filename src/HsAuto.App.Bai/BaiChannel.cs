@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Reflection;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -10,9 +12,10 @@ internal static class BaiChannel
 {
 	public const string Origin = "https://hskeeper.local";
 
-	public static bool SoftwareUpdatesEnabled => true;
+	public static bool SoftwareUpdatesEnabled => false;
 
-	public static string DisplayVersion => typeof(Form1).Assembly.GetName().Version.ToString(3);
+	public static string DisplayVersion => typeof(Form1).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
+		?? typeof(Form1).Assembly.GetName().Version.ToString(3);
 
 	public static string WebRoot => Path.Combine(AppContext.BaseDirectory, "Bai", "Web");
 
@@ -22,8 +25,7 @@ internal static class BaiChannel
 		if (flag)
 		{
 			string absolutePath = result.AbsolutePath;
-			bool flag2 = ((absolutePath == "/index.html" || absolutePath == "/login.html") ? true : false);
-			flag = flag2;
+			flag = absolutePath == "/index.html";
 		}
 		return flag;
 	}
@@ -71,6 +73,7 @@ internal static class BaiChannel
 			{
 				e.Cancel = true;
 			};
+			await coreWebView.AddScriptToExecuteOnDocumentCreatedAsync("document.addEventListener('DOMContentLoaded',()=>{document.title=" + JsonSerializer.Serialize(RuntimeImageLauncher.WindowTitle) + ";},{once:true});");
 		}
 	}
 }

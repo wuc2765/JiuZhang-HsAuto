@@ -18,6 +18,10 @@ public sealed record AccountModeRuntimeSettings
 
 	public bool? AutoClaimAchievements { get; set; }
 
+	public bool? KeepFriendlyChallengeQuest { get; set; }
+
+	public bool? TrackExpansionCollection { get; set; }
+
 	public bool ConstructedAutoConcede { get; set; }
 
 	public bool ConstructedWinThenConcede { get; set; }
@@ -98,6 +102,8 @@ public sealed record AccountModeRuntimeSettings
 
 	public bool SpendAllGoldOnArenaTickets { get; set; }
 
+	public long? ArenaTicketGoldBudget { get; set; }
+
 	public static AccountModeRuntimeSettings FromBotSettings(BotSettings settings, AccountModeRuntimeSettings? existingOverrides = null)
 	{
 		ArgumentNullException.ThrowIfNull(settings, "settings");
@@ -109,6 +115,8 @@ public sealed record AccountModeRuntimeSettings
 			OpponentEmoteReplyMaxSeconds = settings.OpponentEmoteReplyMaxSeconds,
 			AutoClaimRewardTrack = existingOverrides?.AutoClaimRewardTrack,
 			AutoClaimAchievements = existingOverrides?.AutoClaimAchievements,
+			KeepFriendlyChallengeQuest = existingOverrides?.KeepFriendlyChallengeQuest,
+			TrackExpansionCollection = existingOverrides?.TrackExpansionCollection,
 			ConstructedAutoConcede = settings.ConstructedAutoConcede,
 			ConstructedWinThenConcede = settings.ConstructedWinThenConcede,
 			ConstructedWinsBeforeConcede = settings.ConstructedWinsBeforeConcede,
@@ -147,7 +155,8 @@ public sealed record AccountModeRuntimeSettings
 			StopAfterArenaRounds = settings.StopAfterArenaRounds,
 			DoNotPurchaseArenaTicketsWithGold = settings.DoNotPurchaseArenaTicketsWithGold,
 			StopAfterUndergroundArenaUnlocked = settings.StopAfterUndergroundArenaUnlocked,
-			SpendAllGoldOnArenaTickets = settings.SpendAllGoldOnArenaTickets
+			SpendAllGoldOnArenaTickets = settings.SpendAllGoldOnArenaTickets,
+			ArenaTicketGoldBudget = settings.ArenaTicketGoldBudget
 		});
 	}
 
@@ -163,6 +172,8 @@ public sealed record AccountModeRuntimeSettings
 			OpponentEmoteReplyMaxSeconds = OpponentEmoteReplyPolicy.NormalizeMaximum(accountModeRuntimeSettings.OpponentEmoteReplyMinSeconds ?? settings.OpponentEmoteReplyMinSeconds, accountModeRuntimeSettings.OpponentEmoteReplyMaxSeconds ?? settings.OpponentEmoteReplyMaxSeconds),
 			AutoClaimRewardTrack = (accountModeRuntimeSettings.AutoClaimRewardTrack ?? settings.AutoClaimRewardTrack),
 			AutoClaimAchievements = (accountModeRuntimeSettings.AutoClaimAchievements ?? settings.AutoClaimAchievements),
+			KeepFriendlyChallengeQuest = (accountModeRuntimeSettings.KeepFriendlyChallengeQuest ?? settings.KeepFriendlyChallengeQuest),
+			TrackExpansionCollection = (accountModeRuntimeSettings.TrackExpansionCollection ?? settings.TrackExpansionCollection),
 			ConstructedAutoConcede = accountModeRuntimeSettings.ConstructedAutoConcede,
 			ConstructedWinThenConcede = accountModeRuntimeSettings.ConstructedWinThenConcede,
 			ConstructedWinsBeforeConcede = accountModeRuntimeSettings.ConstructedWinsBeforeConcede,
@@ -201,7 +212,8 @@ public sealed record AccountModeRuntimeSettings
 			StopAfterArenaRounds = accountModeRuntimeSettings.StopAfterArenaRounds,
 			DoNotPurchaseArenaTicketsWithGold = accountModeRuntimeSettings.DoNotPurchaseArenaTicketsWithGold,
 			StopAfterUndergroundArenaUnlocked = accountModeRuntimeSettings.StopAfterUndergroundArenaUnlocked,
-			SpendAllGoldOnArenaTickets = accountModeRuntimeSettings.SpendAllGoldOnArenaTickets
+			SpendAllGoldOnArenaTickets = accountModeRuntimeSettings.SpendAllGoldOnArenaTickets,
+			ArenaTicketGoldBudget = accountModeRuntimeSettings.ArenaTicketGoldBudget
 		};
 	}
 

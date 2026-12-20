@@ -8,16 +8,16 @@ public static class UnityBridgeSecurityRegistry
 {
 	private static readonly ConcurrentDictionary<string, UnityBridgeSecurityContext> Contexts = new ConcurrentDictionary<string, UnityBridgeSecurityContext>(StringComparer.Ordinal);
 
-	public static void Register(string pipeName, string capabilityToken, string bridgeSecret, string clientInstanceId)
+	public static void Register(string pipeName, string capabilityToken, string bridgeSecret, string clientInstanceId, bool goldStudioEnabled = false)
 	{
 		if (string.IsNullOrWhiteSpace(pipeName) || string.IsNullOrWhiteSpace(capabilityToken) || string.IsNullOrWhiteSpace(bridgeSecret) || string.IsNullOrWhiteSpace(clientInstanceId))
 		{
 			throw new ArgumentException("UnityBridge 安全上下文不能为空。");
 		}
-		Contexts[pipeName] = new UnityBridgeSecurityContext(capabilityToken, bridgeSecret, clientInstanceId);
+		Contexts[pipeName] = new UnityBridgeSecurityContext(capabilityToken, bridgeSecret, clientInstanceId, goldStudioEnabled);
 	}
 
-	public static void RefreshCapability(string clientInstanceId, string bridgeSecret, string capabilityToken)
+	public static void RefreshCapability(string clientInstanceId, string bridgeSecret, string capabilityToken, bool goldStudioEnabled = false)
 	{
 		if (string.IsNullOrWhiteSpace(capabilityToken))
 		{
@@ -30,7 +30,8 @@ public static class UnityBridgeSecurityRegistry
 			{
 				Contexts.TryUpdate(context.Key, value with
 				{
-					CapabilityToken = capabilityToken
+					CapabilityToken = capabilityToken,
+					GoldStudioEnabled = goldStudioEnabled
 				}, value);
 			}
 		}

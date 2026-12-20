@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using HsAuto.Core.Configuration;
 
 namespace HsAuto.Core.Maintenance;
 
@@ -9,7 +11,7 @@ public static class ScriptRepairFiles
 {
 	private static readonly HashSet<string> PreservedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "login-credential.bin", "studio-sync.bin", "gold-studio.bin" };
 
-	private static readonly HashSet<string> PreservedDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "email-login-receipts", "studio", "HeiSha", "VeilMind" };
+	private static readonly HashSet<string> PreservedDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "email-login-receipts", "studio", "HeiSha", "VeilMind", "arena-ticket-budgets" };
 
 	public static string ValidateGameRoot(string root)
 	{
@@ -38,14 +40,74 @@ public static class ScriptRepairFiles
 			return;
 		}
 		HashSet<string> hashSet = HistoricalArchiveRoots(text, out var archivesInRoot);
+		bool preserveSettings = PreserveSettings(Path.Combine(text, "botsettings.json"));
 		foreach (string item in Directory.EnumerateFileSystemEntries(text))
 		{
 			string fileName = Path.GetFileName(item);
-			if (((File.GetAttributes(item) & FileAttributes.ReparsePoint) != 0 || !(Directory.Exists(item) ? hashSet : PreservedFiles).Contains(fileName)) && (!archivesInRoot || (!fileName.StartsWith("hs-", StringComparison.OrdinalIgnoreCase) && !fileName.StartsWith("vm-", StringComparison.OrdinalIgnoreCase)) || !fileName.Contains(".jsonl.gz", StringComparison.OrdinalIgnoreCase)))
+			if ((!preserveSettings || !fileName.Equals("botsettings.json", StringComparison.OrdinalIgnoreCase)) && ((File.GetAttributes(item) & FileAttributes.ReparsePoint) != 0 || !(Directory.Exists(item) ? hashSet : PreservedFiles).Contains(fileName)) && (!archivesInRoot || (!fileName.StartsWith("hs-", StringComparison.OrdinalIgnoreCase) && !fileName.StartsWith("vm-", StringComparison.OrdinalIgnoreCase)) || !fileName.Contains(".jsonl.gz", StringComparison.OrdinalIgnoreCase)))
 			{
 				DeleteEntry(item);
 			}
 		}
+	}
+
+	private static bool PreserveSettings(string path)
+	{
+		if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+		{
+			return false;
+		}
+		JsonObject jsonObject;
+		try
+		{
+			jsonObject = (JsonNode.Parse(AtomicSettingsFile.Read(path)) as JsonObject) ?? new JsonObject();
+		}
+		catch (JsonException)
+		{
+			return false;
+		}
+		JsonObject jsonObject2 = new JsonObject();
+		HashSet<string> hashSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "DisableBepInExSharedDiskLogging", "AutoClaimRewardTrack", "AutoClaimAchievements", "ShrinkHearthstoneWindowOnLaunch", "EnableDailyRestart", "DailyRestartTime", "EnableWeeklyRestart", "WeeklyRestartDay" };
+		foreach (KeyValuePair<string, JsonNode> item in jsonObject)
+		{
+			if (hashSet.Contains(item.Key))
+			{
+				jsonObject2[item.Key] = item.Value?.DeepClone();
+			}
+			if (!item.Key.Equals("AccountModeSettings", StringComparison.OrdinalIgnoreCase) || !(item.Value is JsonObject jsonObject3))
+			{
+				continue;
+			}
+			JsonObject jsonObject4 = new JsonObject();
+			foreach (KeyValuePair<string, JsonNode> item2 in jsonObject3)
+			{
+				if (!(item2.Value is JsonObject jsonObject5))
+				{
+					continue;
+				}
+				JsonObject jsonObject6 = new JsonObject();
+				foreach (KeyValuePair<string, JsonNode> item3 in jsonObject5)
+				{
+					if (item3.Key.Equals("AutoClaimRewardTrack", StringComparison.OrdinalIgnoreCase) || item3.Key.Equals("AutoClaimAchievements", StringComparison.OrdinalIgnoreCase))
+					{
+						jsonObject6[item3.Key] = item3.Value?.DeepClone();
+					}
+				}
+				if (jsonObject6.Count > 0)
+				{
+					jsonObject4[item2.Key] = jsonObject6;
+				}
+			}
+			if (jsonObject4.Count > 0)
+			{
+				jsonObject2[item.Key] = jsonObject4;
+			}
+		}
+		AtomicSettingsFile.Write(path, jsonObject2.ToJsonString(new JsonSerializerOptions
+		{
+			WriteIndented = true
+		}));
+		return true;
 	}
 
 	private static HashSet<string> HistoricalArchiveRoots(string root, out bool archivesInRoot)

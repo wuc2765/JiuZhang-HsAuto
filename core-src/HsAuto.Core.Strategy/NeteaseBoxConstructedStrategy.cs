@@ -107,7 +107,7 @@ public sealed class NeteaseBoxConstructedStrategy : IConstructedStrategy, IIniti
 		_missingOptionsRecovery = new ConstructedMissingOptionsPacketRecovery(_timeProvider, "最强AI");
 		_requireManaSync = requireManaSync;
 		_enableMissingOptionsRecovery = enableMissingOptionsRecovery;
-		_enableDirectCompatibility = false;
+		_enableDirectCompatibility = _source is NeteaseDirectRecommendationSource;
 		_requireFirstInstruction = requireFirstInstruction;
 		_source.Log += (string message) =>
 		{
@@ -284,11 +284,19 @@ public sealed class NeteaseBoxConstructedStrategy : IConstructedStrategy, IIniti
 			IReadOnlyList<NeteaseBoxRecommendationObservation> readOnlyList = ((state.Phase != ConstructedPhase.LocalTurn) ? (await _source.RefreshAsync(desiredRecommendationOptionId, cancellationToken)) : (await _source.ReadAsync(desiredRecommendationOptionId, cancellationToken)));
 			readOnlyList2 = readOnlyList;
 		}
+		catch (Ai3OpeningLogRecoveryException)
+		{
+			throw;
+		}
+		catch (NeteaseDirectAuthenticationException)
+		{
+			throw;
+		}
 		catch (NeteaseAuthenticationException)
 		{
 			throw;
 		}
-		catch (Exception ex2) when (!(ex2 is OperationCanceledException))
+		catch (Exception ex2) when (!(ex2 is OperationCanceledException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex2))
 		{
 			recommendationReadFailure = "最强AI推荐读取失败：" + ex2.Message;
 			readOnlyList2 = Array.Empty<NeteaseBoxRecommendationObservation>();
@@ -350,11 +358,15 @@ public sealed class NeteaseBoxConstructedStrategy : IConstructedStrategy, IIniti
 				{
 					readOnlyList3 = await _source.RefreshAsync(desiredRecommendationOptionId, cancellationToken);
 				}
+				catch (NeteaseDirectAuthenticationException)
+				{
+					throw;
+				}
 				catch (NeteaseAuthenticationException)
 				{
 					throw;
 				}
-				catch (Exception ex4) when (settings.EnableNeteaseStallConcedeProtection && !(ex4 is OperationCanceledException))
+				catch (Exception ex4) when (settings.EnableNeteaseStallConcedeProtection && !(ex4 is OperationCanceledException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex4))
 				{
 					return WaitWithStallStatus("最强AI刷新当前推荐失败：" + ex4.Message, "Recommendation", enabled: true);
 				}
@@ -482,7 +494,7 @@ public sealed class NeteaseBoxConstructedStrategy : IConstructedStrategy, IIniti
 		{
 			await winRateSource.RefreshWinRatesAsync(CancellationToken.None);
 		}
-		catch (Exception ex) when (!(ex is OperationCanceledException))
+		catch (Exception ex) when (!(ex is OperationCanceledException) && !HsAuto.Core.Monitoring.MemoryFailure.Is(ex))
 		{
 			LogStatus("最强AI胜率后台读取失败：" + ex.Message);
 		}

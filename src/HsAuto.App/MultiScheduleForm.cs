@@ -369,67 +369,13 @@ internal sealed class MultiScheduleForm : Form
 			}
 		}
 
-		private static string FormatBattlegroundsStrategy(string? value)
-		{
-			if (BattlegroundsDuosStrategyCatalog.IsDuos(value))
-			{
-				return BattlegroundsDuosStrategyCatalog.Display(value);
-			}
-			if (string.Equals(value, "NeteaseBoxBattlegroundsMax10", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "NeteaseDirectBattlegrounds", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "NeteaseNativeBattlegrounds", StringComparison.OrdinalIgnoreCase))
-			{
-				return "超强AI";
-			}
-			return "内置酒馆";
-		}
+		private static string FormatBattlegroundsStrategy(string? value) => Form1.FormatBattlegroundsStrategyLabel(value);
 
-		private static string ParseBattlegroundsStrategy(string? value)
-		{
-			if (string.Equals(value, "超强AI", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "超强AI2.0", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "超强AI3.0", StringComparison.OrdinalIgnoreCase))
-			{
-				return "NeteaseBoxBattlegroundsMax10";
-			}
-			return "BuiltInHeuristic";
-		}
+		private static string ParseBattlegroundsStrategy(string? value) => Form1.ParseBattlegroundsStrategyName(value);
 
-		private static string FormatConstructedStrategy(string? value)
-		{
-			switch (value?.Trim() ?? "")
-			{
-			case "NeteaseBoxConstructed":
-			case "NeteaseDirectConstructed":
-			case "NeteaseNativeConstructed":
-			case "NeteaseFileConstructed":
-			case "最强AI":
-			case "网易盒子":
-			case "最强AI2.0":
-			case "最强AI2.1":
-			case "最强AI 2.1":
-			case "最强AI3.0":
-				return "最强AI";
-			default:
-				return "传统基础";
-			}
-		}
+		private static string FormatConstructedStrategy(string? value) => Form1.FormatConstructedStrategyLabel(value);
 
-		private static string ParseConstructedStrategy(string? value)
-		{
-			switch (value?.Trim() ?? "")
-			{
-			case "最强AI":
-			case "网易盒子":
-			case "最强AI2.0":
-			case "最强AI2.1":
-			case "最强AI 2.1":
-			case "最强AI3.0":
-			case "NeteaseBoxConstructed":
-			case "NeteaseDirectConstructed":
-			case "NeteaseNativeConstructed":
-			case "NeteaseFileConstructed":
-				return "NeteaseBoxConstructed";
-			default:
-				return "BuiltInConstructedBasic";
-			}
-		}
+		private static string ParseConstructedStrategy(string? value) => Form1.ParseConstructedStrategyName(value);
 
 		private static void SelectOrAdd(ComboBox comboBox, string value)
 		{

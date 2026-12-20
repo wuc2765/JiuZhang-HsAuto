@@ -16,6 +16,11 @@ internal static class Program
 	[STAThread]
 	private static void Main(string[] args)
 	{
+		if (args.Length == 6 && args[0] == "--watchdog")
+		{
+			IndependentWatchdog.Run(args[1], args[2], int.Parse(args[3]), int.Parse(args[4]), int.Parse(args[5]));
+			return;
+		}
 		if (!AdministratorStartup.EnsureElevated(args))
 		{
 			return;

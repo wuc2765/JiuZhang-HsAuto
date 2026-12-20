@@ -97,7 +97,7 @@ public sealed class UnityBridgeActionExecutor : IActionExecutor
 				LogMessage($"检测到待处理的发现/抉择，暂停 {action.Type} 并交给下一轮选择处理");
 				return ActionExecutionResult.Failed(action, "发现/抉择界面优先于普通规划动作");
 			}
-			if (await ExecuteActionAsync(action, cancellationToken))
+			if (await ExecuteActionAsync(action, cancellationToken, decision.StrategyName == "NeteaseNativeBattlegrounds"))
 			{
 				if (HasRemainingMax10Steps(action))
 				{
@@ -140,7 +140,7 @@ public sealed class UnityBridgeActionExecutor : IActionExecutor
 		}, 10000, cancellationToken);
 	}
 
-	private async Task<bool> ExecuteActionAsync(BotAction action, CancellationToken cancellationToken)
+	private async Task<bool> ExecuteActionAsync(BotAction action, CancellationToken cancellationToken, bool soloAi3 = false)
 	{
 		switch (action.Type)
 		{
@@ -155,7 +155,7 @@ public sealed class UnityBridgeActionExecutor : IActionExecutor
 		case BotActionType.PassToTeammate:
 			return await ExecuteBattlegroundsPassAsync(action, cancellationToken);
 		case BotActionType.UseHeroPower:
-			return await ExecuteBattlegroundsOptionActionAsync(action, cancellationToken);
+			return await ExecuteBattlegroundsOptionActionAsync(action, cancellationToken, soloAi3);
 		case BotActionType.BuyDarkGift:
 			return await ExecuteBattlegroundsOptionActionAsync(action, cancellationToken);
 		case BotActionType.ReorderBoard:
@@ -1359,7 +1359,7 @@ public sealed class UnityBridgeActionExecutor : IActionExecutor
 		return false;
 	}
 
-	private async Task<bool> ExecuteBattlegroundsOptionActionAsync(BotAction action, CancellationToken cancellationToken)
+	private async Task<bool> ExecuteBattlegroundsOptionActionAsync(BotAction action, CancellationToken cancellationToken, bool soloAi3 = false)
 	{
 		int sourceEntityId = ParseEntityId(action.SourceEntityId);
 		if (sourceEntityId <= 0 && action.Parameters.TryGetValue("max1.sourceEntityId", out string value))
@@ -1457,7 +1457,7 @@ public sealed class UnityBridgeActionExecutor : IActionExecutor
 			}
 			if (action.Type == BotActionType.UseHeroPower && (object)heroPowerBaseline != null)
 			{
-				(bool, string) tuple3 = await WaitForBattlegroundsHeroPowerProgressAsync(action, sourceEntityId, heroPowerBaseline, cancellationToken);
+				(bool, string) tuple3 = await WaitForBattlegroundsHeroPowerProgressAsync(action, sourceEntityId, heroPowerBaseline, soloAi3, (soloAi3 && heroPowerBaseline.CardId == "BG20_HERO_301p" && targetPosition > 0 && !string.IsNullOrWhiteSpace(targetCardId)) ? targetEntityId : 0, cancellationToken);
 				if (tuple3.Item1)
 				{
 					LogMessage("hero_skill 已确认实际生效：" + tuple3.Item2);
@@ -1535,73 +1535,86 @@ public sealed class UnityBridgeActionExecutor : IActionExecutor
 		return (Ready: true, State: new BattlegroundsHeroPowerBaseline(text2, text, ReadInt(bridgeResponse.Data, "manaReady"), ReadInt(bridgeResponse.Data, "optionsPacketId"), flag, ReadInt(bridgeResponse.Data, "heroPowerActivationsThisTurn"), hasResponse, flag2), Evidence: "英雄技能来源与当前 OptionsPacket 匹配");
 	}
 
-	private async Task<(bool Confirmed, string Evidence)> WaitForBattlegroundsHeroPowerProgressAsync(BotAction action, int sourceEntityId, BattlegroundsHeroPowerBaseline baseline, CancellationToken cancellationToken)
+	private async Task<(bool Confirmed, string Evidence)> WaitForBattlegroundsHeroPowerProgressAsync(BotAction action, int sourceEntityId, BattlegroundsHeroPowerBaseline baseline, bool soloAi3, int devourTargetId, CancellationToken cancellationToken)
 	{
 		int? goldBefore = ((baseline.ManaReady > 0) ? new int?(baseline.ManaReady) : TryReadActionInt(action, "hsauto.plan.goldBefore"));
 		int unavailableReads = 0;
 		for (int attempt = 0; attempt < 20; attempt++)
 		{
+			if (attempt > 0)
+			{
+				await Task.Delay((soloAi3 && attempt >= 12) ? 750 : GetAdaptiveConfirmationDelayMs(attempt - 1), cancellationToken);
+			}
+			bool checkTarget = devourTargetId > 0 && attempt % 4 == 2;
 			BridgeResponse bridgeResponse = await _client.SendAsync("battlegroundsEntityState", new
 			{
-				entityId = sourceEntityId
+				entityId = (checkTarget ? devourTargetId : sourceEntityId)
 			}, 5000, cancellationToken);
-			if (!bridgeResponse.Ok)
+			if (checkTarget)
 			{
-				await Task.Delay(GetAdaptiveConfirmationDelayMs(attempt), cancellationToken);
-				continue;
-			}
-			if (!ReadBool(bridgeResponse.Data, "exists"))
-			{
-				return (Confirmed: true, Evidence: $"技能实体 {sourceEntityId} 已离开当前实体表");
-			}
-			string text = ReadScalarString(bridgeResponse.Data, "zone");
-			if (!string.Equals(text, baseline.Zone, StringComparison.OrdinalIgnoreCase))
-			{
-				return (Confirmed: true, Evidence: "技能实体区域 " + baseline.Zone + " -> " + text);
-			}
-			string text2 = ReadScalarString(bridgeResponse.Data, "cardId");
-			if (!string.IsNullOrWhiteSpace(baseline.CardId) && !string.Equals(text2, baseline.CardId, StringComparison.OrdinalIgnoreCase))
-			{
-				return (Confirmed: true, Evidence: "技能实体卡牌 " + baseline.CardId + " -> " + text2);
-			}
-			int num = ReadInt(bridgeResponse.Data, "manaReady");
-			if (goldBefore.HasValue && goldBefore.GetValueOrDefault() > 0 && num < goldBefore.Value)
-			{
-				return (Confirmed: true, Evidence: $"金币 {goldBefore.Value} -> {num}");
-			}
-			if (!baseline.Exhausted && ReadBool(bridgeResponse.Data, "exhausted"))
-			{
-				return (Confirmed: true, Evidence: $"技能实体 {sourceEntityId} 已进入耗尽状态");
-			}
-			int num2 = ReadInt(bridgeResponse.Data, "heroPowerActivationsThisTurn");
-			if (num2 > baseline.ActivationsThisTurn)
-			{
-				return (Confirmed: true, Evidence: $"技能实体 {sourceEntityId} 使用次数 {baseline.ActivationsThisTurn} -> {num2}");
-			}
-			bool? flag = TryReadOptionalBool(bridgeResponse.Data, "hasResponse");
-			bool? flag2 = TryReadOptionalBool(bridgeResponse.Data, "isValidOption");
-			if (((baseline.HasResponse ?? true) || !((!baseline.IsValidOption) ?? false)) && ReadBool(bridgeResponse.Data, "optionsPacketAvailable") && flag.HasValue && flag != true && !(flag2 ?? true))
-			{
-				unavailableReads++;
-				if (unavailableReads >= 2)
+				if (bridgeResponse.Ok && ReadBool(bridgeResponse.Data, "exists") && ReadInt(bridgeResponse.Data, "entityId") == devourTargetId && ReadScalarString(bridgeResponse.Data, "cardId") == action.Parameters["max1.targetCardId"] && ReadScalarString(bridgeResponse.Data, "zone") == "SETASIDE")
 				{
-					return (Confirmed: true, Evidence: $"技能实体 {sourceEntityId} 已连续两次不再是当前选项");
+					return (Confirmed: true, Evidence: $"吞噬目标 {devourTargetId} 已从场上移至 SETASIDE");
 				}
 			}
 			else
 			{
-				unavailableReads = 0;
+				if (!bridgeResponse.Ok)
+				{
+					continue;
+				}
+				if (!ReadBool(bridgeResponse.Data, "exists"))
+				{
+					return (Confirmed: true, Evidence: $"技能实体 {sourceEntityId} 已离开当前实体表");
+				}
+				string text = ReadScalarString(bridgeResponse.Data, "zone");
+				if (!string.Equals(text, baseline.Zone, StringComparison.OrdinalIgnoreCase))
+				{
+					return (Confirmed: true, Evidence: "技能实体区域 " + baseline.Zone + " -> " + text);
+				}
+				string text2 = ReadScalarString(bridgeResponse.Data, "cardId");
+				if (!string.IsNullOrWhiteSpace(baseline.CardId) && !string.Equals(text2, baseline.CardId, StringComparison.OrdinalIgnoreCase))
+				{
+					return (Confirmed: true, Evidence: "技能实体卡牌 " + baseline.CardId + " -> " + text2);
+				}
+				int num = ReadInt(bridgeResponse.Data, "manaReady");
+				if (goldBefore.HasValue && goldBefore.GetValueOrDefault() > 0 && num < goldBefore.Value)
+				{
+					return (Confirmed: true, Evidence: $"金币 {goldBefore.Value} -> {num}");
+				}
+				if (!baseline.Exhausted && ReadBool(bridgeResponse.Data, "exhausted"))
+				{
+					return (Confirmed: true, Evidence: $"技能实体 {sourceEntityId} 已进入耗尽状态");
+				}
+				int num2 = ReadInt(bridgeResponse.Data, "heroPowerActivationsThisTurn");
+				if (num2 > baseline.ActivationsThisTurn)
+				{
+					return (Confirmed: true, Evidence: $"技能实体 {sourceEntityId} 使用次数 {baseline.ActivationsThisTurn} -> {num2}");
+				}
+				bool? flag = TryReadOptionalBool(bridgeResponse.Data, "hasResponse");
+				bool? flag2 = TryReadOptionalBool(bridgeResponse.Data, "isValidOption");
+				if (((baseline.HasResponse ?? true) || !((!baseline.IsValidOption) ?? false)) && ReadBool(bridgeResponse.Data, "optionsPacketAvailable") && flag.HasValue && flag != true && !(flag2 ?? true))
+				{
+					unavailableReads++;
+					if (unavailableReads >= 2)
+					{
+						return (Confirmed: true, Evidence: $"技能实体 {sourceEntityId} 已连续两次不再是当前选项");
+					}
+				}
+				else
+				{
+					unavailableReads = 0;
+				}
+				bool flag3 = attempt == 0 || attempt % 4 == 3;
+				if (flag3)
+				{
+					flag3 = await HasPendingAnyChoiceCardsAsync(cancellationToken);
+				}
+				if (flag3)
+				{
+					return (Confirmed: true, Evidence: "英雄技能已打开原生选择界面");
+				}
 			}
-			bool flag3 = attempt == 0 || attempt % 4 == 3;
-			if (flag3)
-			{
-				flag3 = await HasPendingAnyChoiceCardsAsync(cancellationToken);
-			}
-			if (flag3)
-			{
-				return (Confirmed: true, Evidence: "英雄技能已打开原生选择界面");
-			}
-			await Task.Delay(GetAdaptiveConfirmationDelayMs(attempt), cancellationToken);
 		}
 		return (Confirmed: false, Evidence: "未检测到英雄技能后的权威局面变化");
 	}

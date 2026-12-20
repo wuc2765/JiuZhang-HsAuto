@@ -28,7 +28,7 @@ public static class BattlegroundsDuosStrategyCatalog
 
 	public static string Normalize(string? value)
 	{
-		if (string.Equals(value, "NeteaseNativeBattlegroundsDuos", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "AI3.0 双人", StringComparison.OrdinalIgnoreCase))
+		if (string.Equals(value, "NeteaseNativeBattlegroundsDuos", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "AI3.0 双人", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "NeteaseNativeBattlegrounds", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "超强AI3.0", StringComparison.OrdinalIgnoreCase))
 		{
 			return "NeteaseNativeBattlegroundsDuos";
 		}

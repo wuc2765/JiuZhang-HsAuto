@@ -6,6 +6,8 @@ internal sealed class HumanizedVisualTiming
 {
 	private readonly Random _random;
 
+	private double _movementTempo = 0.5;
+
 	internal HumanizedVisualTiming(int seed)
 	{
 		_random = new Random(seed);
@@ -69,32 +71,48 @@ internal sealed class HumanizedVisualTiming
 		return Between(0.9, 1.4);
 	}
 
-	internal double TravelDuration()
+	internal void BeginMovementSequence()
 	{
-		return Between(0.23, 0.43);
+		_movementTempo = _movementTempo * 0.85 + _random.NextDouble() * 0.15;
 	}
 
-	internal double DragDuration()
+	internal double MovementDuration(double min, double max, double distance)
 	{
-		return Between(0.48, 0.86);
+		if (double.IsNaN(distance) || double.IsInfinity(distance))
+		{
+			distance = 0.35;
+		}
+		double num = Math.Sqrt(Math.Max(0.0, Math.Min(1.0, distance)));
+		double num2 = 0.55 * num + 0.35 * _movementTempo + 0.1 * _random.NextDouble();
+		return min + (max - min) * num2;
 	}
 
-	internal double AttackMoveDuration(bool consecutive)
+	internal double TravelDuration(double distance = 0.35)
+	{
+		return MovementDuration(0.23, 0.43, distance);
+	}
+
+	internal double DragDuration(double distance = 0.35)
+	{
+		return MovementDuration(0.48, 0.86, distance);
+	}
+
+	internal double AttackMoveDuration(bool consecutive, double distance = 0.35)
 	{
 		if (!consecutive)
 		{
-			return Between(0.18, 0.27);
+			return MovementDuration(0.18, 0.27, distance);
 		}
-		return Between(0.04, 0.07);
+		return MovementDuration(0.04, 0.07, distance);
 	}
 
-	internal double AttackAimDuration(bool consecutive)
+	internal double AttackAimDuration(bool consecutive, double distance = 0.35)
 	{
 		if (!consecutive)
 		{
-			return Between(0.28, 0.44);
+			return MovementDuration(0.28, 0.44, distance);
 		}
-		return Between(0.08, 0.12);
+		return MovementDuration(0.08, 0.12, distance);
 	}
 
 	internal static float RemainingSeconds(float seconds)
@@ -117,6 +135,15 @@ internal sealed class HumanizedVisualTiming
 			return false;
 		}
 		return true;
+	}
+
+	internal static bool IsLocalUrgency(bool localTurn, bool rope, bool timedOut, double seconds, object game, int turn, object timedOutGame, int timedOutTurn)
+	{
+		if (localTurn)
+		{
+			return IsUrgent(rope, timedOut && timedOutGame != null && game == timedOutGame && turn == timedOutTurn, seconds);
+		}
+		return false;
 	}
 
 	internal static double Ease(double t)

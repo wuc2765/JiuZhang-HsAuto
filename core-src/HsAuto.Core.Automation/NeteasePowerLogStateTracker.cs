@@ -185,6 +185,8 @@ internal sealed class NeteasePowerLogStateTracker : INeteasePredictStateSource, 
 
 	private readonly bool _applyDormantCachedTags;
 
+	private readonly bool _limitGraveyardTo100;
+
 	private int _battlegroundsInitialRecruitTurn;
 
 	private IReadOnlyList<Dictionary<string, object>>? _battlegroundsInitialRecruitEntities;
@@ -311,6 +313,18 @@ internal sealed class NeteasePowerLogStateTracker : INeteasePredictStateSource, 
 
 	private string? _boundPowerLogPath;
 
+	private string? _openingReplay;
+
+	private bool _invalidHistory;
+
+	private DateTimeOffset _nextReadWarning;
+
+	private int _openingReplayGeneration;
+
+	internal int OpeningReplayGeneration => Volatile.Read(ref _openingReplayGeneration);
+
+	internal volatile bool ReplayingOpening;
+
 	private long _position;
 
 	private long _stateRevision;
@@ -372,6 +386,14 @@ internal sealed class NeteasePowerLogStateTracker : INeteasePredictStateSource, 
 
 	public event Action<PowerLogTerminalState>? TerminalStateObserved;
 
+	internal void RequestOpeningReplay(string nativePath)
+	{
+		if (_boxNativeOrder && _boundPowerLogPath != null && Path.IsPathFullyQualified(nativePath) && Path.GetFileName(nativePath).Equals("Power.log", StringComparison.OrdinalIgnoreCase))
+		{
+			Volatile.Write(ref _openingReplay, nativePath);
+		}
+	}
+
 	internal NeteasePredictStateSnapshot? GetFirstRewindOptions(int afterSequence)
 	{
 		lock (_sync)
@@ -391,7 +413,7 @@ internal sealed class NeteasePowerLogStateTracker : INeteasePredictStateSource, 
 		return ResolveLocalBattleTag(fallbackBattleTag);
 	}
 
-	public NeteasePowerLogStateTracker(bool preferLocalChoiceHeaderWithoutController = false, bool boxNativeOrder = false, bool omitEmptyDeckPops = false, bool arenaEntityGroups = false, bool deferInferredPlayerTag = false, bool preserveRewindPlayerTags = false, bool captureBattlegroundsBoundaries = false, bool freezePlayedCardIdsAtFirstBlockEnd = false, bool applyDormantCachedTags = false, bool deferInferredPlayerTagBatch = false, bool includeSecretParentAttachments = false, bool captureBattlegroundsDuosMetadata = false)
+	public NeteasePowerLogStateTracker(bool preferLocalChoiceHeaderWithoutController = false, bool boxNativeOrder = false, bool omitEmptyDeckPops = false, bool arenaEntityGroups = false, bool deferInferredPlayerTag = false, bool preserveRewindPlayerTags = false, bool captureBattlegroundsBoundaries = false, bool freezePlayedCardIdsAtFirstBlockEnd = false, bool applyDormantCachedTags = false, bool deferInferredPlayerTagBatch = false, bool includeSecretParentAttachments = false, bool captureBattlegroundsDuosMetadata = false, bool limitGraveyardTo100 = false)
 	{
 		_preferLocalChoiceHeaderWithoutController = preferLocalChoiceHeaderWithoutController;
 		_boxNativeOrder = boxNativeOrder;
@@ -405,6 +427,7 @@ internal sealed class NeteasePowerLogStateTracker : INeteasePredictStateSource, 
 		_captureBattlegroundsDuosMetadata = captureBattlegroundsDuosMetadata;
 		_freezePlayedCardIdsAtFirstBlockEnd = freezePlayedCardIdsAtFirstBlockEnd;
 		_applyDormantCachedTags = applyDormantCachedTags;
+		_limitGraveyardTo100 = limitGraveyardTo100;
 	}
 
 	public Task InitializeAsync(int hearthstoneProcessId, string battleTag, CancellationToken cancellationToken)
@@ -500,7 +523,7 @@ internal sealed class NeteasePowerLogStateTracker : INeteasePredictStateSource, 
 	{
 		lock (_sync)
 		{
-			bool flag = _entities.Count == 0;
+			bool flag = _invalidHistory || _entities.Count == 0;
 			int localController;
 			if (!flag)
 			{
@@ -544,13 +567,13 @@ internal sealed class NeteasePowerLogStateTracker : INeteasePredictStateSource, 
 				["opp_hands"] = Filter((PowerEntity powerEntity) => powerEntity.Controller == opponentController && powerEntity.StringTag("ZONE") == "HAND"),
 				["opp_secrets"] = Filter((PowerEntity powerEntity) => powerEntity.Controller == opponentController && powerEntity.StringTag("ZONE") == "SECRET" && (!_boxNativeOrder || powerEntity.StringTag("CARDTYPE") == "SPELL")),
 				["opp_deck"] = FilterDeck((PowerEntity powerEntity) => powerEntity.Controller == opponentController && powerEntity.StringTag("ZONE") == "DECK"),
-				["opp_graveyard"] = Filter((PowerEntity powerEntity) => powerEntity.Controller == opponentController && powerEntity.StringTag("ZONE") == "GRAVEYARD" && ShouldIncludeInGraveyard(powerEntity.StringTag("CARDTYPE"))),
+				["opp_graveyard"] = FilterGraveyard(opponentController),
 				["my_weapon"] = Filter((PowerEntity powerEntity) => powerEntity.Controller == _localController && powerEntity.StringTag("CARDTYPE") == "WEAPON" && powerEntity.StringTag("ZONE") == "PLAY"),
 				["my_lineup"] = Filter((PowerEntity entity4) => IsLineup(entity4, _localController)),
 				["my_hands"] = Filter((PowerEntity powerEntity) => powerEntity.Controller == _localController && powerEntity.StringTag("ZONE") == "HAND"),
 				["my_secrets"] = Filter((PowerEntity powerEntity) => powerEntity.Controller == _localController && powerEntity.StringTag("ZONE") == "SECRET" && (!_boxNativeOrder || powerEntity.StringTag("CARDTYPE") == "SPELL")),
 				["my_deck"] = FilterDeck((PowerEntity powerEntity) => powerEntity.Controller == _localController && powerEntity.StringTag("ZONE") == "DECK"),
-				["my_graveyard"] = Filter((PowerEntity powerEntity) => powerEntity.Controller == _localController && powerEntity.StringTag("ZONE") == "GRAVEYARD" && ShouldIncludeInGraveyard(powerEntity.StringTag("CARDTYPE"))),
+				["my_graveyard"] = FilterGraveyard(_localController),
 				["attachments"] = Filter(IsAttachment),
 				["others"] = Filter((PowerEntity powerEntity) => powerEntity.Id == assembleTargetId || ShouldIncludeChoiceEntityInOthers(powerEntity.Id, _choiceEntityIds, _choiceType) || ShouldIncludeChoiceSourceInOthers(powerEntity.Id, _choiceSourceEntityId, powerEntity.StringTag("ZONE"), powerEntity.StringTag("CARDTYPE"), IsAttachment(powerEntity) && !_arenaEntityGroups && !_boxNativeOrder, allowGraveyardLocationSource))
 			};
@@ -765,6 +788,14 @@ internal sealed class NeteasePowerLogStateTracker : INeteasePredictStateSource, 
 			try
 			{
 				DateTimeOffset utcNow = DateTimeOffset.UtcNow;
+				if (Volatile.Read(in _openingReplay) != null)
+				{
+					string replayPath = Interlocked.Exchange(ref _openingReplay, null);
+					if (replayPath != null)
+					{
+						ReplayLastOpening(replayPath);
+					}
+				}
 				if (_boundPowerLogPath != null || !(utcNow >= nextPathRefreshAt))
 				{
 					goto IL_0102;
@@ -798,19 +829,71 @@ internal sealed class NeteasePowerLogStateTracker : INeteasePredictStateSource, 
 				IL_016b:
 				ReadAvailable(reset: false);
 			}
-			catch (IOException)
+			catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException) ? true : false)
 			{
-			}
-			catch (UnauthorizedAccessException)
-			{
-			}
-			catch (ArgumentException)
-			{
-				if (_boundPowerLogPath == null)
+				if (ex is ArgumentException && _boundPowerLogPath == null)
 				{
 					_path = "";
 				}
+				if (_boundPowerLogPath != null && DateTimeOffset.UtcNow >= _nextReadWarning)
+				{
+					_nextReadWarning = DateTimeOffset.UtcNow.AddMinutes(1.0);
+					Log?.Invoke($"本进程 Power.log 暂不可读，等待恢复（{ex.GetType().Name}，偏移={_position}）。");
+				}
 			}
+		}
+	}
+
+	private void ReplayLastOpening(string nativePath)
+	{
+		using FileStream fileStream = new FileStream(nativePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+		long length = fileStream.Length;
+		byte[] array = new byte[(int)Math.Min(length, 4194304L)];
+		fileStream.Position = length - array.Length;
+		fileStream.ReadExactly(array);
+		int num = array.AsSpan().LastIndexOf("GameState.DebugPrintPower() - CREATE_GAME"u8);
+		if (num < 0 || array.AsSpan(num).IndexOf<byte>(10) < 0)
+		{
+			Log?.Invoke("本进程日志尾部没有完整的新局起点，保留同步校验。");
+			return;
+		}
+		if (array.AsSpan(num).IndexOf("tag=STATE value=COMPLETE"u8) >= 0)
+		{
+			Log?.Invoke("本进程日志最后一局已结束，等待当前对局的完整开局记录。");
+			return;
+		}
+		lock (_sync)
+		{
+			if (_terminalState != null)
+			{
+				return;
+			}
+			int? num2 = _entities.GetValueOrDefault(_gameEntityId)?.IntTag("TURN");
+			if (!num2.HasValue || num2.GetValueOrDefault() < 5)
+			{
+				return;
+			}
+			ReplayingOpening = true;
+			Interlocked.Increment(ref _openingReplayGeneration);
+		}
+		try
+		{
+			_path = (_boundPowerLogPath = nativePath);
+			_position = length;
+			_pendingLine = "";
+			_utf8Decoder.Reset();
+			char[] array2 = new char[Encoding.UTF8.GetMaxCharCount(array.Length - num)];
+			int chars = _utf8Decoder.GetChars(array, num, array.Length - num, array2, 0, flush: false);
+			ParseCompleteLines(new string(array2, 0, chars));
+			lock (_sync)
+			{
+				Log?.Invoke($"已从本进程最近一次开局重建 Power.log 状态，回合={_entities.GetValueOrDefault(_gameEntityId)?.IntTag("TURN")}。");
+			}
+		}
+		finally
+		{
+			Interlocked.Increment(ref _openingReplayGeneration);
+			ReplayingOpening = false;
 		}
 	}
 
@@ -838,21 +921,40 @@ internal sealed class NeteasePowerLogStateTracker : INeteasePredictStateSource, 
 			stringBuilder.Append(array2, 0, chars);
 		}
 		_position = fileStream.Position;
-		string text = stringBuilder.ToString();
-		int num = text.LastIndexOf('\n');
+		ParseCompleteLines(stringBuilder.ToString());
+	}
+
+	private void ParseCompleteLines(string completeText)
+	{
+		int num = completeText.LastIndexOf('\n');
 		if (num < 0)
 		{
-			_pendingLine = text;
+			_pendingLine = completeText;
 			return;
 		}
-		string[] array3 = text.Substring(0, num).Split('\n');
-		foreach (string text2 in array3)
+		string[] array = completeText.Substring(0, num).Split('\n');
+		foreach (string text in array)
 		{
-			ParseLine(text2.TrimEnd('\r'));
+			try
+			{
+				ParseLine(text.TrimEnd('\r'));
+			}
+			catch (Exception ex) when (_boxNativeOrder && _boundPowerLogPath != null && (ex is InvalidDataException || ex is OverflowException || ex is FormatException || ex is InvalidOperationException || ex is ArgumentException))
+			{
+				bool shouldLog;
+				lock (_sync)
+				{
+					shouldLog = !_invalidHistory;
+					_invalidHistory = true;
+				}
+				if (shouldLog)
+				{
+					Log?.Invoke("Power.log 事件无法解析，已暂停使用本局历史，等待新局（" + ex.GetType().Name + "）。");
+				}
+			}
 		}
-		string text3 = text;
 		int i = num + 1;
-		_pendingLine = text3.Substring(i, text3.Length - i);
+		_pendingLine = completeText.Substring(i, completeText.Length - i);
 	}
 
 	private void ParseLine(string line)
@@ -1872,6 +1974,16 @@ internal sealed class NeteasePowerLogStateTracker : INeteasePredictStateSource, 
 		return cardType.Equals("MINION", StringComparison.OrdinalIgnoreCase);
 	}
 
+	private object[] FilterGraveyard(int controller)
+	{
+		object[] array = Filter((PowerEntity entity) => entity.Controller == controller && entity.StringTag("ZONE") == "GRAVEYARD" && ShouldIncludeInGraveyard(entity.StringTag("CARDTYPE")));
+		if (!_limitGraveyardTo100 || array.Length <= 100)
+		{
+			return array;
+		}
+		return array[^100..];
+	}
+
 	private object[] Filter(Func<PowerEntity, bool> predicate)
 	{
 		return (from entity in _entities.Values.Where(predicate)
@@ -2249,6 +2361,7 @@ internal sealed class NeteasePowerLogStateTracker : INeteasePredictStateSource, 
 
 	private void ResetState()
 	{
+		_invalidHistory = false;
 		_battlegroundsInitialRecruitTurn = 0;
 		_battlegroundsInitialRecruitEntities = null;
 		_battlegroundsPresentedTriples.Clear();

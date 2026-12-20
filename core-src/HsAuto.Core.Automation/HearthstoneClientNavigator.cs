@@ -229,6 +229,8 @@ public sealed class HearthstoneClientNavigator
 
 	public Func<bool>? AutoClaimAchievementsEnabled { get; set; }
 
+	public Func<bool>? AutoContinueJourneyEnabled { get; set; }
+
 	public Func<bool>? AutoClaimRewardTrackEnabled { get; set; }
 
 	public string? BlockingStatus => Volatile.Read(in _blockingStatus);
@@ -1738,12 +1740,27 @@ public sealed class HearthstoneClientNavigator
 		{
 			flag2 = !(await TryClaimAchievementsBeforeMatchAsync(cancellationToken));
 		}
-		if (flag2)
+		bool flag3 = flag2;
+		if (!flag3)
+		{
+			flag3 = !(await TryContinueJourneyBeforeMatchAsync(cancellationToken));
+		}
+		if (flag3)
 		{
 			return false;
 		}
 		await DelayHumanizedMatchStartAsync(cancellationToken);
 		return !(await IsMatchStartBlockedAsync(cancellationToken));
+	}
+
+	private async Task<bool> TryContinueJourneyBeforeMatchAsync(CancellationToken cancellationToken)
+	{
+		if (await new JourneyProgressionCoordinator(_client).CheckBeforeMatchAsync(AutoContinueJourneyEnabled?.Invoke() ?? false, LogMessage, cancellationToken))
+		{
+			return true;
+		}
+		SetBlockingStatus("等待匹配界面稳定");
+		return false;
 	}
 
 	private async Task<bool> IsMatchStartBlockedAsync(CancellationToken cancellationToken)

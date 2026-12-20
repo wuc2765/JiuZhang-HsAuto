@@ -16,7 +16,7 @@ namespace HsAuto.Core.Updating;
 /// </summary>
 public sealed class HsAutoUpdateChecker
 {
-	public const string LocalVersion = "0.9.75-clean.1";
+	public const string LocalVersion = "0.9.75-clean.6";
 
 	private sealed record SemanticVersion(int Major, int Minor, int Patch, string PreRelease) : IComparable<SemanticVersion>
 	{

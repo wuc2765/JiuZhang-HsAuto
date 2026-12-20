@@ -128,7 +128,7 @@ public static class NeteaseBoxLegendRankPatch
 		return InspectFile(path);
 	}
 
-	public static NeteaseBoxLegendRankPatchResult ApplyAndRestart(bool enabled, string? installationDirectory = null)
+	public static NeteaseBoxLegendRankPatchResult ApplyAndRestart(bool enabled, string? installationDirectory = null, bool requireOriginal = false)
 	{
 		if (!OperatingSystem.IsWindows())
 		{
@@ -138,7 +138,53 @@ public static class NeteaseBoxLegendRankPatch
 		{
 			throw new UnauthorizedAccessException("安装或还原最强AI传说排名补丁需要管理员权限。");
 		}
-		string text = FindInstallationDirectory(installationDirectory);
+		using Mutex mutex = new Mutex(initiallyOwned: false, "Local\\HsAuto.NeteaseBoxLegendRankPatch");
+		bool flag = false;
+		try
+		{
+			try
+			{
+				flag = mutex.WaitOne(TimeSpan.FromMinutes(1.0));
+			}
+			catch (AbandonedMutexException)
+			{
+				flag = true;
+			}
+			if (!flag)
+			{
+				throw new TimeoutException("另一个盒子补丁操作尚未结束，请稍后重试。");
+			}
+			return ApplyAndRestartCore(enabled, installationDirectory, requireOriginal);
+		}
+		finally
+		{
+			if (flag)
+			{
+				mutex.ReleaseMutex();
+			}
+		}
+	}
+
+	private static NeteaseBoxLegendRankPatchResult ApplyAndRestartCore(bool enabled, string? installationDirectory, bool requireOriginal)
+	{
+		string text = (string.IsNullOrWhiteSpace(installationDirectory) ? FindInstallationDirectory() : RequireInstallationDirectory(installationDirectory));
+		if (requireOriginal)
+		{
+			if (!enabled)
+			{
+				throw new InvalidOperationException("自动补丁只允许安装。");
+			}
+			NeteaseBoxLegendRankPatchState neteaseBoxLegendRankPatchState = InspectInstallation(text);
+			switch (neteaseBoxLegendRankPatchState)
+			{
+			case NeteaseBoxLegendRankPatchState.CompatiblePatched:
+				return BuildResult(text, neteaseBoxLegendRankPatchState, changed: false, "最强AI传说排名补丁已经安装");
+			default:
+				throw new InvalidDataException("盒子文件状态已变化，未确认支持的原版，已取消自动补丁。");
+			case NeteaseBoxLegendRankPatchState.Original:
+				break;
+			}
+		}
 		ValidateOperation(text, enabled);
 		StopBoxProcesses(text);
 		NeteaseBoxLegendRankPatchResult neteaseBoxLegendRankPatchResult;
@@ -175,8 +221,8 @@ public static class NeteaseBoxLegendRankPatch
 			UpdateHashCache(text);
 			return BuildResult(text, NeteaseBoxLegendRankPatchState.CompatiblePatched, changed: false, "最强AI传说排名补丁已经安装");
 		}
-		string text4 = null;
-		if (File.Exists(text3))
+		string text4 = (HasExpectedOriginalBytes(pe, exportRva.Rva) ? text2 : null);
+		if (text4 == null && File.Exists(text3))
 		{
 			PeImage pe2 = ReadPe(text3);
 			ExportInfo exportRva2 = GetExportRva(pe2, "SSL_write");
@@ -184,10 +230,6 @@ public static class NeteaseBoxLegendRankPatch
 			{
 				text4 = text3;
 			}
-		}
-		if (text4 == null && HasExpectedOriginalBytes(pe, exportRva.Rva))
-		{
-			text4 = text2;
 		}
 		if (text4 == null)
 		{

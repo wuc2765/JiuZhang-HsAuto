@@ -29,6 +29,8 @@ public sealed record AccountProgressSummary(string AccountId, int TrackId, strin
 
 	public long? CardPackCount { get; set; }
 
+	public ExpansionCollectionProgress? ExpansionCollection { get; set; }
+
 	public bool? UndergroundArenaUnlocked { get; set; }
 
 	public HearthstoneConstructedRankSnapshot StandardRank { get; set; } = HearthstoneConstructedRankSnapshot.Unavailable("Standard");

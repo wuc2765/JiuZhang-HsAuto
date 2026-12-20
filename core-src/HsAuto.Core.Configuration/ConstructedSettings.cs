@@ -21,6 +21,8 @@ public sealed record ConstructedSettings
 
 	public bool AutoClaimAchievements { get; set; } = true;
 
+	public bool AutoContinueJourney { get; set; }
+
 	public bool AutoConcede { get; set; }
 
 	public bool WinThenConcede { get; set; }
@@ -77,6 +79,7 @@ public sealed record ConstructedSettings
 			AutoQueue = settings.ConstructedAutoQueue,
 			AutoClaimRewardTrack = settings.AutoClaimRewardTrack,
 			AutoClaimAchievements = settings.AutoClaimAchievements,
+			AutoContinueJourney = settings.AutoContinueJourney,
 			AutoConcede = settings.ConstructedAutoConcede,
 			WinThenConcede = settings.ConstructedWinThenConcede,
 			WinsBeforeConcede = Math.Clamp((settings.ConstructedWinsBeforeConcede <= 0) ? 1 : settings.ConstructedWinsBeforeConcede, 1, 999),
@@ -84,7 +87,12 @@ public sealed record ConstructedSettings
 			EnableNeteaseBoxLowWinRateAutoConcede = settings.EnableNeteaseBoxLowWinRateAutoConcede
 		};
 		ConstructedSettings constructedSettings2 = constructedSettings;
-		bool flag = false;
+		bool flag = ScriptRunMode.IsArena(settings.RunMode);
+		if (flag)
+		{
+			string arenaStrategyName = settings.ArenaStrategyName;
+			flag = arenaStrategyName == "NeteaseDirectArena" || arenaStrategyName == "NeteaseNativeArena";
+		}
 		constructedSettings2.EnableArenaAi2LowWinRateAutoConcede = flag && settings.EnableArenaAi2LowWinRateAutoConcede;
 		constructedSettings.ArenaAi2LowWinRateConcedeThresholdPercent = Math.Clamp(settings.ArenaAi2LowWinRateConcedeThresholdPercent, 1, 100);
 		constructedSettings.NeteaseBoxLowWinRateConcedeThresholdPercent = BotSettingsPolicy.NormalizeNeteaseBoxLowWinRateConcedeThresholdPercent(settings.NeteaseBoxLowWinRateConcedeThresholdPercent);

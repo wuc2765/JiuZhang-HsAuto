@@ -356,3 +356,7 @@ tr.open .expand-btn .icon { transform: rotate(180deg); }
 .stepper button { width: 28px; border: none; background: var(--el-fill-color-light); cursor: pointer; color: var(--el-text-color-regular); font-size: 14px; }
 .stepper button:hover { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
 .stepper input { width: 56px; border: none; outline: none; text-align: center; font: inherit; color: var(--el-text-color-regular); }
+.path-picker { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; min-width: 0; }
+.path-picker input { flex: 1 1 180px; min-width: 0; width: 100%; }
+.path-picker button { flex: 0 0 auto; }
+[data-unit="globalHearthstonePathEnabled"] { grid-column: 1 / -1; }

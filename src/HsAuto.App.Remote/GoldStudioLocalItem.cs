@@ -1,4 +1,6 @@
+using System;
 using System.Text.Json.Serialization;
+using HsAuto.Core.Monitoring;
 using HsAuto.Remote;
 
 namespace HsAuto.App.Remote;
@@ -43,6 +45,15 @@ internal sealed class GoldStudioLocalItem
 	public string FailureKind { get; set; } = "";
 
 	public long ConfigurationRevision { get; set; } = -1L;
+
+	public int ReviewFailures { get; set; }
+
+	public bool ReviewDeferred { get; set; }
+
+	public DateTime ReviewDeferredAtUtc { get; set; }
+
+	[JsonIgnore]
+	public ManagedClientIdentity? IdleReviewClient { get; set; }
 
 	public GoldStudioCompletionSnapshot? CompletionSnapshot { get; set; }
 }
